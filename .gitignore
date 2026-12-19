@@ -12,3 +12,6 @@ agent/*.log
 agent/vendor/
 __pycache__/
 *.pyc
+
+# release files
+build-release/
