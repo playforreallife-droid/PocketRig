@@ -267,7 +267,8 @@ def ensure_firewall():
             r = subprocess.run(['netsh', 'advfirewall', 'firewall', 'add', 'rule', 'name=' + name, 'dir=in',
                                 'action=allow', 'protocol=TCP', 'localport=%d' % port, 'remoteip=localsubnet', 'profile=any'],
                                capture_output=True, text=True, errors='replace', timeout=20, creationflags=NOWIN)
-            log('firewall: add rule %s -> %s %s' % (name, r.returncode, r.stdout.strip()[:200]))
+            # netsh output is localized and its codepage varies, so log its text only when it failed
+            log('firewall: add rule %s -> %s' % (name, 'ok' if r.returncode == 0 else 'failed %s: %s' % (r.returncode, r.stdout.strip()[:200])))
         except Exception as e:
             log('firewall: %r' % e)
 

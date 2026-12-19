@@ -756,18 +756,36 @@ public class MainActivity extends Activity {
                     try {
                         String url = "https://github.com/" + REPO + "/issues/new?template=bug_report.yml&diag="
                                 + java.net.URLEncoder.encode(diag, "UTF-8");
-                        start(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+                        Intent view = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url));
+                        view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        try {
+                            startActivity(view);
+                        } catch (android.content.ActivityNotFoundException noBrowser) {
+                            // no web browser on this phone: copy the text and show where to paste it
+                            copyReport(text);
+                            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                                    .setTitle(L.t("На телефоне нет браузера", "No web browser on this phone"))
+                                    .setMessage(L.t("Диагностика скопирована. Открой на ПК или другом устройстве:\n\n",
+                                                    "The diagnostics are copied. Open this on a PC or another device:\n\n")
+                                            + "github.com/" + REPO + "/issues/new")
+                                    .setPositiveButton("OK", null)
+                                    .show();
+                        }
                     } catch (Exception e) {
                         Toast.makeText(this, L.t("Не удалось открыть", "Could not open"), Toast.LENGTH_SHORT).show();
                     }
                 })
                 .setNeutralButton(L.t("Копировать", "Copy"), (d, w) -> {
-                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("PocketRig diagnostics", text));
+                    copyReport(text);
                     Toast.makeText(this, L.t("Скопировано", "Copied"), Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton(L.t("Закрыть", "Close"), null)
                 .show();
+    }
+
+    private void copyReport(String text) {
+        android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("PocketRig diagnostics", text));
     }
 
     // ---------- weather (Open-Meteo, no key) ----------
