@@ -1,0 +1,43 @@
+name: Bug report / Сообщить об ошибке
+description: Something does not work / Что-то не работает
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Tip: in the app, long-press the dashboard → **Report a bug**. It fills in the diagnostics below for you.
+        Подсказка: в приложении зажми панель → **Сообщить об ошибке**, и диагностика ниже заполнится сама.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened? / Что случилось?
+      description: What you did, what you expected, what happened instead. / Что делал, что ожидал, что произошло.
+    validations:
+      required: true
+  - type: dropdown
+    id: link
+    attributes:
+      label: Connection / Подключение
+      options: [USB, Wi‑Fi, Both / Оба, "Does not connect / Не подключается"]
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone model and Android version / Модель телефона и версия Android
+      placeholder: e.g. Pixel 6, Android 14
+  - type: input
+    id: pc
+    attributes:
+      label: PC (CPU, GPU, laptop or desktop) / ПК (процессор, видеокарта, ноутбук или настольный)
+      placeholder: e.g. Ryzen 5 5600H, RTX 3060 Laptop
+  - type: textarea
+    id: diag
+    attributes:
+      label: Diagnostics / Диагностика
+      description: From the app (menu → Report a bug). Check it before sending. / Из приложения (меню → Сообщить об ошибке). Проверь перед отправкой.
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots, anything else / Скриншоты, что-то ещё

@@ -1,0 +1,14 @@
+# build output and local signing keys
+android/build/
+*.apk
+*.idsig
+*.keystore
+*.jks
+
+# agent runtime files (created next to agent.py)
+agent/token.txt
+agent/timer.json
+agent/*.log
+agent/vendor/
+__pycache__/
+*.pyc

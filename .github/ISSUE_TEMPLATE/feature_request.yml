@@ -1,0 +1,14 @@
+name: Idea / Идея
+description: Suggest a feature or a new PC model to support / Предложить функцию или поддержку нового ПК
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like? / Что хочется?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why is it useful? / Зачем это нужно?
