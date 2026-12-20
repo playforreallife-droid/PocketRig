@@ -190,7 +190,8 @@ def fps_loop():
                     if time.monotonic() - last[0] > FPS_STALL_SEC:
                         fps_stalls += 1
                         if fps_stalls <= 3:
-                            log('fps: no frames for %d s, restarting PresentMon' % FPS_STALL_SEC)
+                            log('fps: no frames for %d s, restarting PresentMon (if this repeats while a game runs, a trace session '
+                                'left by another PresentMon-based tool may be in the way; a reboot clears it)' % FPS_STALL_SEC)
                         proc.kill()
                         return
             threading.Thread(target=watchdog, daemon=True).start()
@@ -1095,6 +1096,8 @@ def kill_leftovers():
           "$_.ExecutablePath -eq '%s' -or "
           "($_.Name -eq 'ffmpeg.exe' -and $_.CommandLine -match 'ddagrab' -and $ids -notcontains $_.ParentProcessId)) -and $_.ParentProcessId -ne %d } | "
           "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" % (PRESENTMON.replace("'", "''"), me))
+    # a killed PresentMon leaves its trace session running, and an orphaned session stops every PresentMon from getting frames
+    ps += '; logman stop PocketRig -ets *> $null'
     subprocess.run(['powershell', '-NoProfile', '-Command', ps], capture_output=True, timeout=60, creationflags=NOWIN)
 
 
@@ -1122,6 +1125,8 @@ def watch_self():
 def kill_leftovers_all():
     ps = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'PocketRig\\\\(sensors|pc)\\.ps1' -or "
           "$_.ExecutablePath -eq '%s' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" % PRESENTMON.replace("'", "''"))
+    # a killed PresentMon leaves its trace session running, and an orphaned session stops every PresentMon from getting frames
+    ps += '; logman stop PocketRig -ets *> $null'
     subprocess.run(['powershell', '-NoProfile', '-Command', ps], capture_output=True, timeout=60, creationflags=NOWIN)
 
 

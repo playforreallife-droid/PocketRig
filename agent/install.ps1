@@ -60,6 +60,8 @@ $agents = @($procs | Where-Object { $_.CommandLine -match 'PocketRig\\(agent\.py
 $agentIds = @($agents | ForEach-Object { $_.ProcessId })
 $procs | Where-Object { $agentIds -contains $_.ProcessId -or $agentIds -contains $_.ParentProcessId -or $_.ExecutablePath -like '*\PocketRig\*' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+# a killed PresentMon leaves its event trace session running
+logman stop PocketRig -ets 2>$null | Out-Null
 New-Item -ItemType Directory -Force $dst, $vendor | Out-Null
 foreach ($f in 'agent.py', 'pc.ps1', 'sensors.ps1', 'events.ps1', 'pair.ps1', 'uninstall.ps1', 'Uninstall PocketRig.cmd', 'Pair phone.cmd') {
     Copy-Item (Join-Path $src $f) $dst -Force
