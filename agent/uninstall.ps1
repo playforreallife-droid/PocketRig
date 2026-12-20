@@ -11,6 +11,8 @@ $agents = @($procs | Where-Object { $_.CommandLine -match 'PocketRig\\(agent\.py
 $agentIds = @($agents | ForEach-Object { $_.ProcessId })
 $procs | Where-Object { $agentIds -contains $_.ProcessId -or $agentIds -contains $_.ParentProcessId -or $_.ExecutablePath -like '*\PocketRig\*' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+# a killed PresentMon leaves its event trace session running
+logman stop PocketRig -ets 2>$null | Out-Null
 Get-NetFirewallRule -DisplayName 'PocketRig*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 Start-Sleep 1
 Remove-Item (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'PocketRig') -Recurse -Force -ErrorAction SilentlyContinue

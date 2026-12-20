@@ -135,6 +135,10 @@ def foreground_pid():
     return pid.value
 
 
+FPS_STALL_SEC = 40
+fps_stalls = 0
+
+
 def fps_loop():
     global fps_status
     if not is_admin():
@@ -148,6 +152,18 @@ def fps_loop():
                                   '--exclude', 'dwm.exe', '--no_track_input', '--no_track_gpu'],
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                  encoding='utf-8', errors='replace', creationflags=NOWIN)
+            # drain stderr all the time: if nobody reads it, a full pipe blocks PresentMon and frames stop coming
+            err_tail = collections.deque(maxlen=20)
+            def drain(pipe=p.stderr, tail=err_tail):
+                n = 0
+                for line in pipe:
+                    line = line.strip()
+                    if line:
+                        tail.append(line)
+                        if n < 10:
+                            log('fps: PresentMon says: ' + line[:200])
+                        n += 1
+            threading.Thread(target=drain, daemon=True).start()
             reader = csv.reader(p.stdout)
             header = []
             for header in reader:          # skip anything PresentMon prints before the CSV header
@@ -155,7 +171,7 @@ def fps_loop():
                     break
                 log('fps: skipped line %r' % header[:5])
             if 'Application' not in header:
-                raise RuntimeError('no CSV header; stderr: ' + p.stderr.read()[:300])
+                raise RuntimeError('no CSV header; stderr: ' + ' | '.join(err_tail)[:300])
             log('fps: header ' + ','.join(header))
             col = {h.lower(): i for i, h in enumerate(header)}
             ms_col = next((c for c in ('msbetweenpresents', 'msbetweenappstart', 'frametime', 'msbetweendisplaychange')
@@ -165,7 +181,24 @@ def fps_loop():
             ia, ip, im = col['application'], col['processid'], col[ms_col]
             fps_status = 'ok'
             log('fps: PresentMon started, frame time column ' + ms_col)
+            # watchdog: sometimes a fresh ETW session delivers nothing for minutes; restart it instead of waiting
+            last_row = [time.monotonic(), False]
+            def watchdog(proc=p, last=last_row):
+                global fps_stalls
+                while proc.poll() is None:
+                    time.sleep(5)
+                    if time.monotonic() - last[0] > FPS_STALL_SEC:
+                        fps_stalls += 1
+                        if fps_stalls <= 3:
+                            log('fps: no frames for %d s, restarting PresentMon' % FPS_STALL_SEC)
+                        proc.kill()
+                        return
+            threading.Thread(target=watchdog, daemon=True).start()
             for row in reader:
+                last_row[0] = time.monotonic()
+                if not last_row[1]:
+                    last_row[1] = True
+                    log('fps: first frame from %s' % (row[ia] if len(row) > ia else '?'))
                 if len(row) <= max(ia, ip, im):
                     continue
                 try:
@@ -178,9 +211,8 @@ def fps_loop():
                     frames.append((now, pid, row[ia], ms))
                     while frames and now - frames[0][0] > 10:
                         frames.popleft()
-            err = p.stderr.read()[:500]
             fps_status = 'PresentMon exited'
-            log('fps: PresentMon exited with %s %s' % (p.wait(), err))
+            log('fps: PresentMon exited with %s %s' % (p.wait(), ' | '.join(err_tail)[:500]))
         except Exception as e:
             fps_status = 'error'
             log('fps: %r' % e)
