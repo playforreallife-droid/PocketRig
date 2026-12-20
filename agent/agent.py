@@ -19,7 +19,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-AGENT_VERSION = '0.1.1'
+AGENT_VERSION = '0.1.2'
 HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = 28260
 BEACON_PORT = 28261         # UDP broadcast so the phone finds the laptop on Wi-Fi
