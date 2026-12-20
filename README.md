@@ -8,6 +8,8 @@ PocketRig shows your PC's sensors on a phone that sits next to the keyboard, and
 act as a remote: media keys, a touchpad and keyboard, and the PC screen itself as live video.
 Everything stays on your own network: no account, no cloud.
 
+[![PocketRig demo video](docs/video.jpg)](https://youtu.be/gtQxi-SKfR4)
+
 ![Dashboard](docs/dashboard.png)
 
 | | | |
