@@ -100,15 +100,32 @@ public class DashView extends View {
 
     void update(JSONObject d, String link) {
         this.link = link == null ? "" : link;
+        dropFanSpikes(d.optJSONObject("pc"));
         data = d;
         lastOk = SystemClock.elapsedRealtime();
         JSONObject fps = d.optJSONObject("fps");
         fpsHist[histPos] = fps == null ? 0 : (float) fps.optDouble("value", 0);
         cpuHist[histPos] = nan0(num(d, "cpu", "load"));
         gpuHist[histPos] = nan0(num(d, "gpu", "load"));
+        downHist[histPos] = nan0(num(d, "net", "down"));
+        upHist[histPos] = nan0(num(d, "net", "up"));
+        if (isGame(fps)) gameAt = lastOk;
         histPos = (histPos + 1) % HIST;
         histCount = Math.min(HIST, histCount + 1);
         invalidate();
+    }
+
+    private final int[] lastRpm = {0, 0};
+
+    /** A fan that is stopping can report nonsense like 7000 rpm for one reading: keep the previous value then. */
+    private void dropFanSpikes(JSONObject pc) {
+        if (pc == null) return;
+        for (int i = 0; i < 2; i++) {
+            String key = "fan" + (i + 1);
+            int rpm = pc.optInt(key, -1);
+            if (rpm <= 6500) { lastRpm[i] = rpm; continue; }
+            try { pc.put(key, lastRpm[i]); } catch (org.json.JSONException ignored) { }
+        }
     }
 
     void disconnected(String err) { invalidate(); }
@@ -116,6 +133,8 @@ public class DashView extends View {
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         if (e.getActionMasked() == MotionEvent.ACTION_DOWN) { downX = e.getX(); downY = e.getY(); tapDownAt = SystemClock.elapsedRealtime(); }
+        if (e.getActionMasked() == MotionEvent.ACTION_MOVE && Math.hypot(e.getX() - downX, e.getY() - downY) > 14 * dp)
+            cancelLongPress();                      // a slow swipe is not a long press
         if (e.getActionMasked() == MotionEvent.ACTION_UP && clockMode()
                 && SystemClock.elapsedRealtime() - tapDownAt < 350 && Math.hypot(e.getX() - downX, e.getY() - downY) < 30 * dp) {
             demo = (demo + 1) % 8;                  // tap on the night clock: show the next weather animation
@@ -129,10 +148,23 @@ public class DashView extends View {
         }
         if (e.getActionMasked() == MotionEvent.ACTION_UP && onAlerts != null && konamiPos == 0) {
             float dx = e.getX() - downX, dy = e.getY() - downY;
-            if (dy > getHeight() * 0.15f && Math.abs(dx) < Math.abs(dy) * 0.7f && downY < getHeight() * 0.4f) {   // swipe down from the top: alerts
+            float zone = getHeight() * (clockMode() ? 0.4f : 0.16f);          // below it a vertical swipe changes the tile
+            if (dy > getHeight() * 0.15f && Math.abs(dx) < Math.abs(dy) * 0.7f && downY < zone) {   // swipe down from the top: alerts
                 cancelLongPress();
                 onAlerts.run();
                 return true;
+            }
+        }
+        if (e.getActionMasked() == MotionEvent.ACTION_UP && touchedSlot() >= 0) {
+            float dx = e.getX() - downX, dy = e.getY() - downY;
+            int slot = touchedSlot();
+            if (Math.abs(dy) > Math.min(getWidth(), getHeight()) * 0.1f && Math.abs(dx) < Math.abs(dy) * 0.7f) {   // up: next tile, down: previous
+                cancelLongPress();
+                stepTile(slot, dy < 0 ? 1 : -1);
+                return true;
+            }
+            if (Math.hypot(dx, dy) < 14 * dp && SystemClock.elapsedRealtime() - tapDownAt < 350) {
+                if ("timer".equals(slots[slot]) && onTimerTap != null) { cancelLongPress(); onTimerTap.run(); return true; }
             }
         }
         if (e.getActionMasked() == MotionEvent.ACTION_UP && !clockMode()) {
@@ -417,6 +449,7 @@ public class DashView extends View {
     @Override
     protected void onDraw(Canvas c) {
         animating = false;
+        weatherShown = false;
         float w = getWidth(), h = getHeight();
         unit = Math.min(w, h) * 0.034f;
         if (clockMode()) { drawClock(c, w, h); return; }
@@ -446,13 +479,336 @@ public class DashView extends View {
             mem = new RectF(g, gpu.bottom + g, w - g, gpu.bottom + g + body * 0.22f);
             strip = new RectF(g, mem.bottom + g, w - g, h - g);
         }
-        drawFps(c, fps);
-        drawChip(c, cpu, L.t("ПРОЦЕССОР", "CPU"), "cpu", BLUE, cpuHist);
-        drawChip(c, gpu, L.t("ВИДЕОКАРТА", "GPU"), "gpu", PURPLE, gpuHist);
-        drawMem(c, mem);
+        drawSlot(c, 0, fps);
+        drawSlot(c, 1, cpu);
+        drawSlot(c, 2, gpu);
+        drawSlot(c, 3, mem);
         drawStrip(c, strip);
         if (stale()) drawOffline(c, w, h);
         if (animating) postInvalidateOnAnimation();
+        else if (weatherShown) postInvalidateDelayed(45);
+    }
+
+    private boolean weatherShown;
+
+    // ---------- customizable tiles ----------
+    static final String[] KINDS = {"auto", "fps", "cpu", "gpu", "mem", "clock", "weather", "net", "timer", "fans", "phone"};
+    static final String[] KIND_NAMES = {L.t("Умный FPS (без игры — часы)", "Smart FPS (clock when no game runs)"), "FPS",
+            L.t("Процессор", "CPU"), L.t("Видеокарта", "GPU"), L.t("Память", "Memory"), L.t("Часы и дата", "Clock and date"), L.t("Погода", "Weather"),
+            L.t("Сеть", "Network"), L.t("Таймер ПК", "PC timer"), L.t("Вентиляторы", "Fans"), L.t("Батарея телефона", "Phone battery")};
+    static final String DEFAULT_TILES = "auto,cpu,gpu,mem";
+    /** Programs that draw frames but are not games: smart FPS keeps showing the clock for them. */
+    private static final java.util.Set<String> NOT_GAMES = new java.util.HashSet<>(java.util.Arrays.asList(
+            "chrome", "msedge", "firefox", "opera", "brave", "browser", "yandex", "vivaldi", "msedgewebview2", "explorer", "claude", "telegram",
+            "discord", "steam", "steamwebhelper", "code", "windowsterminal", "applicationframehost", "searchhost", "shellexperiencehost",
+            "startmenuexperiencehost", "taskmgr", "vlc", "spotify", "whatsapp", "viber", "rustdesk", "notepad", "winword", "excel", "obs64", "scrcpy"));
+    private static final long SLIDE_MS = 230;
+    private static final int[] BAT_COLORS = {RED, RED, YELLOW, GREEN, GREEN};
+    private static final float[] BAT_POS = {0f, 0.12f, 0.27f, 0.42f, 1f};
+
+    private final RectF[] slotRect = {new RectF(), new RectF(), new RectF(), new RectF()};
+    private final String[] slots = DEFAULT_TILES.split(",");
+    private final String[] shown = new String[4], sliding = new String[4];
+    private final long[] slideAt = new long[4];
+    private final int[] slideDir = {1, 1, 1, 1};
+    private final WeatherScene[] tileScene = new WeatherScene[4];
+    private final Path slotClip = new Path();
+    private long gameAt;
+    private final float[] downHist = new float[HIST], upHist = new float[HIST];
+    private Runnable onTilesChanged, onTimerTap;
+
+    void setOnTilesChanged(Runnable r) { onTilesChanged = r; }
+    void setOnTimerTap(Runnable r) { onTimerTap = r; }
+    String tiles() { return String.join(",", slots); }
+    String tileAt(int i) { return slots[i]; }
+
+    void setTiles(String s) {
+        String[] a = s == null ? new String[0] : s.split(",");
+        java.util.List<String> known = java.util.Arrays.asList(KINDS);
+        if (a.length != 4 || !known.containsAll(java.util.Arrays.asList(a)) || new java.util.HashSet<>(java.util.Arrays.asList(a)).size() != 4)
+            a = DEFAULT_TILES.split(",");
+        System.arraycopy(a, 0, slots, 0, 4);
+        invalidate();
+    }
+
+    /** Fan speeds are not reported by every PC: the fans tile is offered only where they are. */
+    boolean available(String kind) { return !"fans".equals(kind) || num(data, "pc", "fan1") >= 0 || num(data, "pc", "fan2") >= 0; }
+
+    private int slotOf(String kind, int except) {
+        for (int i = 0; i < 4; i++) if (i != except && slots[i].equals(kind)) return i;
+        return -1;
+    }
+
+    /** Tile under the finger of the current touch, or -1 (status strip, night clock). */
+    int touchedSlot() {
+        if (clockMode()) return -1;
+        for (int i = 0; i < 4; i++) if (slotRect[i].contains(downX, downY)) return i;
+        return -1;
+    }
+
+    /** Puts a kind into a tile; when another tile already shows it, the two swap. */
+    void setTile(int i, String kind) {
+        int other = slotOf(kind, i);
+        if (other >= 0) slots[other] = slots[i];
+        slots[i] = kind;
+        tilesChanged();
+    }
+
+    /** Next (dir 1) or previous (-1) kind that no other tile shows. */
+    private void stepTile(int i, int dir) {
+        int k = java.util.Arrays.asList(KINDS).indexOf(slots[i]);
+        do k = (k + dir + KINDS.length) % KINDS.length; while (slotOf(KINDS[k], i) >= 0 || !available(KINDS[k]));
+        slots[i] = KINDS[k];
+        slideDir[i] = dir;
+        performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+        tilesChanged();
+    }
+
+    private void tilesChanged() {
+        if (onTilesChanged != null) onTilesChanged.run();
+        invalidate();
+    }
+
+    private static boolean isGame(JSONObject fps) {
+        if (fps == null) return false;
+        String app = fps.optString("app", "").toLowerCase(Locale.ROOT);
+        if (app.endsWith(".exe")) app = app.substring(0, app.length() - 4);
+        return !app.isEmpty() && !NOT_GAMES.contains(app);
+    }
+
+    /** What the tile really shows now: smart FPS turns into the clock (or weather) while no game runs. */
+    private String resolve(int i) {
+        if (!"auto".equals(slots[i])) return slots[i];
+        if (gameAt != 0 && SystemClock.elapsedRealtime() - gameAt < 10_000) return "fps";
+        if (slotOf("clock", i) < 0) return "clock";
+        if (weather != null && slotOf("weather", i) < 0) return "weather";
+        return "fps";
+    }
+
+    private void drawSlot(Canvas c, int i, RectF t) {
+        slotRect[i].set(t);
+        String kind = resolve(i);
+        long now = SystemClock.elapsedRealtime();
+        if (shown[i] == null) shown[i] = kind;
+        if (!kind.equals(shown[i])) {
+            sliding[i] = shown[i];
+            shown[i] = kind;
+            slideAt[i] = now;
+        }
+        float f = sliding[i] == null ? 1 : (now - slideAt[i]) / (float) SLIDE_MS;
+        if (f >= 1) {
+            sliding[i] = null;
+            slideDir[i] = 1;
+            drawKind(c, i, kind, t);
+            return;
+        }
+        f = 1 - (1 - f) * (1 - f) * (1 - f);
+        animating = true;
+        float h = t.height();
+        c.save();
+        slotClip.reset();
+        slotClip.addRoundRect(t, 18 * dp, 18 * dp, Path.Direction.CW);
+        c.clipPath(slotClip);
+        c.translate(0, -slideDir[i] * f * h);
+        drawKind(c, i, sliding[i], t);
+        c.translate(0, slideDir[i] * h);
+        drawKind(c, i, kind, t);
+        c.restore();
+    }
+
+    private void drawKind(Canvas c, int i, String kind, RectF t) {
+        switch (kind) {
+            case "cpu": drawChip(c, t, L.t("ПРОЦЕССОР", "CPU"), "cpu", BLUE, cpuHist); break;
+            case "gpu": drawChip(c, t, L.t("ВИДЕОКАРТА", "GPU"), "gpu", PURPLE, gpuHist); break;
+            case "mem": drawMem(c, t); break;
+            case "clock": drawClockTile(c, t); break;
+            case "weather": drawWeatherTile(c, i, t); break;
+            case "net": drawNetTile(c, t); break;
+            case "timer": drawTimerTile(c, t); break;
+            case "fans": drawFansTile(c, t); break;
+            case "phone": drawPhoneTile(c, t); break;
+            default: drawFps(c, t);
+        }
+    }
+
+    /** Largest size up to max at which the text fits the width. */
+    private float fit(String s, float max, float width, Typeface face) {
+        return Math.min(max, max * width / Math.max(1, textWidth(s, max, face)));
+    }
+
+    private void centered(Canvas c, String s, float cx, float y, float size, float width, int color, Typeface face) {
+        text(c, s, cx, y, fit(s, size, width, face), color, face, Paint.Align.CENTER, 0);
+    }
+
+    private void drawClockTile(Canvas c, RectF t) {
+        tile(c, t, null, null, 0);
+        Date now = new Date();
+        String tm = clock.format(now), d = dateLong.format(now);
+        d = d.substring(0, 1).toUpperCase(L.LOCALE) + d.substring(1);
+        float w = t.width() - 2 * pad(t), cx = t.centerX();
+        if (t.width() > t.height() * 2.6f) {                    // short wide tile: the date goes beside the time
+            float b = t.height() * 0.6f, cy = t.centerY(), x = t.left + t.width() * 0.54f, rw = t.right - pad(t) - x;
+            text(c, tm, t.left + t.width() * 0.27f, cy + b * 0.36f, b, TEXT, thinFace, Paint.Align.CENTER, 0);
+            boolean wxOn = weather != null;
+            text(c, d, x, cy + unit * (wxOn ? -0.3f : 0.45f), fit(d, unit * 1.35f, rw, labelFace), DIM, labelFace, Paint.Align.LEFT, 0);
+            if (wxOn) {
+                String ws = deg(weather.optDouble("temp")) + "  " + describe(weather.optInt("code"));
+                text(c, ws, x, cy + unit * 1.6f, fit(ws, unit * 1.1f, rw, labelFace), FAINT, labelFace, Paint.Align.LEFT, 0);
+            }
+            return;
+        }
+        float big = fit(tm, t.height() * 0.5f, w * 0.94f, thinFace), ds = unit * 1.3f;
+        String wx = weather == null ? null : deg(weather.optDouble("temp")) + "  " + describe(weather.optInt("code"));
+        float total = big * 0.72f + ds * 1.7f + (wx == null ? 0 : ds * 1.5f);
+        float y = t.centerY() - total / 2 + big * 0.72f;
+        text(c, tm, cx, y, big, TEXT, thinFace, Paint.Align.CENTER, 0);
+        y += ds * 1.7f;
+        centered(c, d, cx, y, ds, w, DIM, labelFace);
+        if (wx != null) centered(c, wx, cx, y + ds * 1.5f, unit * 1.05f, w, FAINT, labelFace);
+    }
+
+    private void drawWeatherTile(Canvas c, int i, RectF t) {
+        if (weather == null) {
+            tile(c, t, L.t("ПОГОДА", "WEATHER"), null, CYAN);
+            centered(c, weatherNote != null ? weatherNote : L.t("Город задаётся в меню приложения", "Set your city in the app menu"), t.centerX(), t.centerY() + unit * 0.4f,
+                    unit, t.width() - 2 * pad(t), DIM, labelFace);
+            return;
+        }
+        weatherShown = true;
+        if (tileScene[i] == null) tileScene[i] = new WeatherScene(dp * 0.7f);
+        c.save();
+        slotClip.reset();
+        slotClip.addRoundRect(t, 18 * dp, 18 * dp, Path.Direction.CW);
+        c.clipPath(slotClip);
+        c.translate(t.left, t.top);
+        tileScene[i].draw(c, (int) t.width() + 1, (int) t.height() + 1, WeatherScene.typeFor(weather.optInt("code", 0)),
+                weather.optBoolean("day", true), (float) weather.optDouble("wind", 5), WeatherScene.moonPhase(System.currentTimeMillis()));
+        c.restore();
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(null);
+        p.setColor(Color.argb(38, 110, 140, 190));              // the scene is tuned for a dark room: lift it to the other tiles
+        c.drawRoundRect(t, 18 * dp, 18 * dp, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(dp);
+        p.setColor(BORDER);
+        c.drawRoundRect(t, 18 * dp, 18 * dp, p);
+
+        String temp = deg(weather.optDouble("temp")), what = describe(weather.optInt("code"));
+        String feels = L.t("ощущается ", "feels like ") + deg(weather.optDouble("feels")) + L.t("  ·  ветер ", "  ·  wind ") + Math.round(weather.optDouble("wind") / 3.6) + L.t(" м/с", " m/s");
+        String today = L.t("сегодня ", "today ") + deg(weather.optDouble("tmin")) + " … " + deg(weather.optDouble("tmax"));
+        String tom = L.t("завтра ", "tomorrow ") + deg(weather.optDouble("t2min")) + " … " + deg(weather.optDouble("t2max"));
+        int soft = Color.rgb(190, 200, 217);
+        float pd = pad(t);
+        if (t.width() > t.height() * 2.6f) {
+            float big = t.height() * 0.5f, cy = t.centerY();
+            float left = t.left + t.width() * 0.26f, x = t.left + t.width() * 0.46f, w = t.right - pd - x;
+            text(c, temp, left, cy + big * 0.35f, big, TEXT, thinFace, Paint.Align.CENTER, 0);
+            text(c, what, x, cy - unit * 1.3f, fit(what, unit * 1.35f, w, labelFace), TEXT, labelFace, Paint.Align.LEFT, 0);
+            text(c, feels, x, cy + unit * 0.4f, fit(feels, unit * 0.95f, w, labelFace), soft, labelFace, Paint.Align.LEFT, 0);
+            String both = today + "   ·   " + tom;
+            text(c, both, x, cy + unit * 2.0f, fit(both, unit * 0.95f, w, labelFace), soft, labelFace, Paint.Align.LEFT, 0);
+        } else {
+            float w = t.width() - 2 * pd, cx = t.centerX();
+            float big = fit(temp, t.height() * 0.3f, w * 0.7f, thinFace);
+            float total = big * 0.72f + unit * 6.9f, y = t.centerY() - total / 2 + big * 0.72f;
+            text(c, temp, cx, y, big, TEXT, thinFace, Paint.Align.CENTER, 0);
+            centered(c, what, cx, y += unit * 2.1f, unit * 1.3f, w, TEXT, labelFace);
+            centered(c, feels, cx, y += unit * 1.7f, unit * 0.95f, w, soft, labelFace);
+            centered(c, today, cx, y += unit * 1.5f, unit * 0.95f, w, soft, labelFace);
+            centered(c, tom, cx, y + unit * 1.5f, unit * 0.95f, w, soft, labelFace);
+        }
+    }
+
+    private void drawNetTile(Canvas c, RectF t) {
+        float top = tile(c, t, L.t("СЕТЬ", "NETWORK"), null, CYAN), pd = pad(t);
+        float areaH = t.height() * 0.3f, max = 100 * 1024;
+        for (int i = 0; i < histCount; i++) max = Math.max(max, Math.max(downHist[i], upHist[i]) * 1.15f);
+        RectF chart = new RectF(t.left, t.bottom - areaH, t.right, t.bottom);
+        area(c, chart, t, downHist, max, CYAN);
+        area(c, chart, t, upHist, max, PURPLE);
+        String[] v = {speed(num(data, "net", "down")), speed(num(data, "net", "up"))}, label = {L.t("ЗАГРУЗКА", "DOWNLOAD"), L.t("ОТДАЧА", "UPLOAD")};
+        boolean wide = t.width() > t.height() * 1.8f;
+        float cw = wide ? (t.width() - 2 * pd) / 2 : t.width() - 2 * pd, ch = (chart.top - top - unit * 0.5f) / (wide ? 1 : 2);
+        top += unit * 0.5f;
+        for (int i = 0; i < 2; i++) {
+            float x = t.left + pd + (wide ? i * cw : 0), cy = top + ch * (wide ? 0.5f : i + 0.5f);
+            float s = Math.min(unit * 2.3f, ch * 0.45f), ax = s * 0.75f + s * 0.45f;
+            s = fit(L.t("000.0 МБ/с", "000.0 MB/s"), s, cw - ax, numFace);
+            text(c, label[i], x, cy - s * 0.55f, unit * 0.72f, DIM, labelFace, Paint.Align.LEFT, 0.12f);
+            float tx = arrow(c, x, cy + s * 0.28f, s * 0.9f, i == 0, i == 0 ? CYAN : PURPLE);
+            text(c, v[i], tx, cy + s * 0.65f, s, TEXT, numFace, Paint.Align.LEFT, 0);
+        }
+    }
+
+    private void drawTimerTile(Canvas c, RectF t) {
+        float top = tile(c, t, L.t("ТАЙМЕР ПК", "PC TIMER"), null, PURPLE);
+        float w = t.width() - 2 * pad(t), cx = t.centerX(), cy = (top + t.bottom) / 2;
+        String tt = timerText(timerInfo, timerAt);
+        if (tt == null) {
+            centered(c, L.t("Не запущен", "Not running"), cx, cy - unit * 0.1f, unit * 1.6f, w, TEXT, labelFace);
+            centered(c, L.t("нажми, чтобы поставить", "tap to set it"), cx, cy + unit * 1.7f, unit * 0.95f, w, DIM, labelFace);
+            return;
+        }
+        String left = tt.substring(tt.indexOf(' ') + 1);
+        float big = fit(left, (t.bottom - top) * 0.45f, w * 0.85f, numFace);
+        text(c, left, cx, cy + big * 0.2f, big, TEXT, numFace, Paint.Align.CENTER, 0);
+        centered(c, "shutdown".equals(timerInfo.optString("do")) ? L.t("до выключения", "until shutdown") : L.t("до сна", "until sleep"), cx, cy + big * 0.2f + unit * 1.7f, unit * 1.1f, w, PURPLE, labelFace);
+    }
+
+    /** A gauge with a caption: beside it in a wide cell, below it in a narrow one. */
+    private void cell(Canvas c, RectF a, float frac, int[] colors, float[] pos, String big, int bigColor, String inner, String label, String value) {
+        boolean wide = a.width() > a.height() * 1.4f;
+        float rad, cx, cy;
+        if (wide) {
+            rad = Math.min(a.height() * 0.39f, a.width() * 0.2f);
+            float tw = Math.max(textWidth(label, unit * 0.9f, labelFace), value == null ? 0 : textWidth(value, unit * 1.3f, numFace));
+            cx = a.centerX() - (rad * 2.5f + unit * 0.6f + tw) / 2 + rad * 1.25f;
+            cy = a.centerY() + rad * 0.1f;
+            float x = cx + rad * 1.25f + unit * 0.6f, w = a.right - x;
+            text(c, label, x, value == null ? cy + unit * 0.3f : cy - unit * 0.4f, fit(label, unit * 0.9f, w, labelFace), DIM, labelFace, Paint.Align.LEFT, 0);
+            if (value != null) text(c, value, x, cy + unit * 1.1f, fit(value, unit * 1.3f, w, numFace), TEXT, numFace, Paint.Align.LEFT, 0);
+        } else {
+            float cap = unit * (value == null ? 1.3f : 2.9f);
+            rad = Math.min(a.width() * 0.34f, (a.height() - cap) / 2.25f);
+            cx = a.centerX();
+            cy = a.centerY() - (rad * 2.25f + cap) / 2 + rad * 1.25f;
+            float y = cy + rad + unit * 0.9f;
+            centered(c, label, cx, y, unit * 0.9f, a.width(), DIM, labelFace);
+            if (value != null) centered(c, value, cx, y + unit * 1.5f, unit * 1.25f, a.width(), TEXT, numFace);
+        }
+        gauge(c, cx, cy, rad, rad * 0.14f, frac, colors, pos);
+        text(c, big, cx, cy + rad * 0.2f, fit(big, rad * 0.62f, rad * 1.45f, numFace), bigColor, numFace, Paint.Align.CENTER, 0);
+        if (inner != null) centered(c, inner, cx, cy + rad * 0.62f, unit * 0.72f, rad * 1.1f, FAINT, labelFace);
+    }
+
+    /** Splits the space under a tile header in two: side by side, or one above the other in a tall tile. */
+    private RectF[] halves(RectF t, float top) {
+        float pd = pad(t), l = t.left + pd, rr = t.right - pd, b = t.bottom - pd * 0.6f;
+        if (t.height() > t.width())
+            return new RectF[]{new RectF(l, top, rr, (top + b) / 2 - unit * 0.3f), new RectF(l, (top + b) / 2 + unit * 0.3f, rr, b)};
+        float m = (l + rr) / 2;
+        return new RectF[]{new RectF(l, top, m - pd / 2, b), new RectF(m + pd / 2, top, rr, b)};
+    }
+
+    private void drawFansTile(Canvas c, RectF t) {
+        RectF[] a = halves(t, tile(c, t, L.t("ВЕНТИЛЯТОРЫ", "FANS"), null, GREEN));
+        String[] key = {"fan1", "fan2"}, label = {L.t("процессор", "CPU"), L.t("видеокарта", "GPU")};
+        for (int i = 0; i < 2; i++) {
+            double raw = num(data, "pc", key[i]);
+            if (raw < 0) raw = Double.NaN;
+            float v = ease("tile" + key[i], raw);
+            boolean none = Float.isNaN(v);
+            cell(c, a[i], none ? Float.NaN : v / 5500f, TEMP_COLORS, TEMP_POS, none ? "—" : raw == 0 ? L.t("стоп", "off") : String.valueOf(Math.round(v / 10) * 10),
+                    none ? DIM : raw >= 4200 ? YELLOW : TEXT, L.t("об/мин", "rpm"), label[i], null);
+        }
+    }
+
+    private void drawPhoneTile(Canvas c, RectF t) {
+        float top = tile(c, t, L.t("ТЕЛЕФОН", "PHONE"), phoneCharging ? L.t("заряжается", "charging") : L.t("от батареи", "on battery"), phoneCharging ? GREEN : YELLOW), pd = pad(t);
+        RectF a = new RectF(t.left + pd, top, t.right - pd, t.bottom - pd * 0.6f);
+        boolean known = phoneBattery >= 0;
+        cell(c, a, known ? phoneBattery / 100f : Float.NaN, BAT_COLORS, BAT_POS, known ? phoneBattery + "%" : "—",
+                known && phoneBattery < 20 ? RED : TEXT, L.t("заряд", "charge"), L.t("температура", "temperature"), Float.isNaN(phoneTemp) ? "—" : Math.round(phoneTemp) + "°");
     }
 
     private void drawFps(Canvas c, RectF t) {
@@ -526,7 +882,8 @@ public class DashView extends View {
                 tempColor(tempRaw), numFace, Paint.Align.CENTER, 0);
         double hot = num(data, key, "hot");
         String under = "gpu".equals(key) && !Double.isNaN(hot) ? "hot " + Math.round(hot) + "°" : L.t("темп.", "temp");
-        text(c, under, cx, cy + rad * 0.62f, unit * 0.75f, FAINT, labelFace, Paint.Align.CENTER, 0.06f);
+        boolean wide = t.width() > t.height() * 2.6f;           // short wide tile: clock and power go to the right of the load
+        if (!wide) text(c, under, cx, cy + rad * 0.62f, unit * 0.75f, FAINT, labelFace, Paint.Align.CENTER, 0.06f);
         JSONObject pcs = data == null ? null : data.optJSONObject("pc");
         int rpm = pcs == null ? -1 : pcs.optInt("gpu".equals(key) ? "fan2" : "fan1", -1);   // fan 1 cools the CPU, fan 2 the GPU
         if (rpm >= 0)
@@ -537,9 +894,10 @@ public class DashView extends View {
         float x0 = cx + rad + stroke * 2.2f + pd * 0.6f, x1 = t.right - pd;
         float colW = x1 - x0;
         float ls = unit * 0.72f;
-        float y = top + (bodyB - top) * 0.20f;
+        if (wide) colW = colW * 0.45f;
+        float y = top + (bodyB - top) * (wide ? 0.24f : 0.20f);
         text(c, L.t("ЗАГРУЗКА", "LOAD"), x0, y, ls, DIM, labelFace, Paint.Align.LEFT, 0.12f);
-        float big = Math.min(unit * 2.6f, (bodyB - top) * 0.26f);
+        float big = Math.min(unit * 2.6f, (bodyB - top) * (wide ? 0.4f : 0.26f));
         y += big * 1.05f;
         String ld = Float.isNaN(load) ? "—" : String.valueOf(Math.round(load));
         text(c, ld, x0, y, big, TEXT, numFace, Paint.Align.LEFT, 0);
@@ -549,12 +907,14 @@ public class DashView extends View {
         bar(c, x0, y, colW, Math.max(5 * dp, unit * 0.32f), load / 100f, alpha(accent, 255), load > 90 ? RED : load > 60 ? YELLOW : GREEN);
 
         y += unit * 2.3f;
+        if (wide) { x0 += colW + pd * 1.5f; colW = x1 - x0; y = top + (bodyB - top) * 0.24f; }
         String clk = Double.isNaN(clock) ? "—" : clock >= 1000
                 ? String.format(Locale.US, "%.2f", clock / 1000) : String.format(Locale.US, "%.0f", clock);
         String clkU = Double.isNaN(clock) ? "" : clock >= 1000 ? L.t(" ГГц", " GHz") : L.t(" МГц", " MHz");
         String pw = Double.isNaN(power) ? "—" : String.format(Locale.US, "%.0f", power);
         stat(c, x0, y, L.t("ЧАСТОТА", "CLOCK"), clk, clkU);
-        stat(c, x0 + colW * 0.55f, y, L.t("МОЩНОСТЬ", "POWER"), pw, Double.isNaN(power) ? "" : L.t(" Вт", " W"));
+        boolean column = t.height() > t.width();                // narrow tall tile: power goes below the clock
+        stat(c, column ? x0 : x0 + colW * 0.55f, column ? y + unit * 2.9f : y, L.t("МОЩНОСТЬ", "POWER"), pw, Double.isNaN(power) ? "" : L.t(" Вт", " W"));
     }
 
     private void stat(Canvas c, float x, float y, String label, String value, String unitText) {
@@ -569,6 +929,12 @@ public class DashView extends View {
         float pd = pad(t);
         double used = num(data, "ram", "used"), avail = num(data, "ram", "avail");
         double vUsed = num(data, "gpu", "mem_used") / 1024, vTotal = num(data, "gpu", "mem_total") / 1024;
+        if (t.width() < t.height() * 2.2f) {                     // tall or square tile: one ring above the other
+            float rowH = (t.bottom - pd * 0.6f - top) / 2, rr = Math.min(rowH * 0.36f, t.width() * 0.16f);
+            ring(c, t.left + pd, top + rowH * 0.5f, rr, L.t("ОЗУ", "RAM"), used, used + avail, CYAN, "mr");
+            ring(c, t.left + pd, top + rowH * 1.5f, rr, L.t("ВИДЕОПАМЯТЬ", "VRAM"), vUsed, vTotal, PURPLE, "mv");
+            return;
+        }
         float half = (t.width() - pd * 3) / 2;
         float cy = top + (t.bottom - top) / 2;
         float rad = Math.min((t.bottom - top) * 0.32f, half * 0.16f);

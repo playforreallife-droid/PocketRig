@@ -1,7 +1,7 @@
 ﻿# Collects serious Windows events of the last 14 days (blue screens, sudden power-offs, hardware,
 # disk and video-driver errors, crashed or hung programs) and prints them as one JSON array:
 # [{t: unix seconds, sev: crit|err|warn, text: "..."}], newest first, at most 40.
-# Used by agent.py (my laptop) and dot-sourced by PC Monitor Lite (son's laptop).
+# Used by agent.py: Windows event log -> JSON list of errors.
 param([int]$Days = 14)
 
 function Get-CriticalEvents([int]$Days = 14) {

@@ -5,8 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Tip: in the app, long-press the dashboard → **Report a bug**. It fills in the diagnostics below for you.
-        Подсказка: в приложении зажми панель → **Сообщить об ошибке**, и диагностика ниже заполнится сама.
+        Tip: in the app, long-press the bottom bar → **Report a bug**. It fills in the diagnostics below for you.
+        Подсказка: в приложении зажми нижнюю полоску → **Сообщить об ошибке**, и диагностика ниже заполнится сама.
   - type: textarea
     id: what
     attributes:

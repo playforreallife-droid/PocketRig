@@ -12,6 +12,8 @@ Everything stays on your own network: no account, no cloud.
 
 ![Dashboard](docs/dashboard.png)
 
+![Dashboard with other tiles](docs/tiles.png)
+
 | | | |
 |---|---|---|
 | ![Fn](docs/fn-keys.png) | ![Touchpad](docs/touchpad.png) | ![Errors](docs/errors.png) |
@@ -20,6 +22,9 @@ Everything stays on your own network: no account, no cloud.
 
 - **Dashboard**: CPU and GPU load, temperature, clock and power, RAM and VRAM, network speed,
   battery, fans, and the FPS of the game in front.
+- **Tiles you can change**: swipe up or down on a tile to flip through what it shows, or long-press it
+  to pick from a list: FPS, CPU, GPU, memory, clock, animated weather, network, PC timer, fans, phone battery.
+  Smart FPS shows the clock until a game starts.
 - **Fn keys on the phone**: volume, mute, mic, brightness, media, screenshot, lock, sleep,
   a sleep/shutdown timer. Only the buttons your PC supports are shown
   (brightness on laptops, 60 Hz ↔ max refresh rate, fan modes and keyboard backlight on Lenovo Legion).
@@ -68,7 +73,7 @@ The agent is a small Python program started by a scheduled task with administrat
 3. Optional: make PocketRig the phone's home app (Android asks when you press Home)
    so it is always on screen.
 
-Long-press the dashboard for the menu: weather city, rotation, errors page, PC screen, pairing.
+Long-press the bottom bar for the menu (it is also the last item when you long-press a tile): weather city, rotation, errors page, PC screen, pairing.
 
 ## Security and privacy
 
@@ -110,7 +115,7 @@ The PawnIO driver and FFmpeg, if installed, are removed in *Windows Settings →
 
 ## Found a bug?
 
-Long-press the dashboard → **Report a bug**. The app collects diagnostics (app and agent versions, phone model, which sensors were found, the last lines of the agent log), hides the PC name, user name, IP addresses and phone serial, shows you the text, and opens a prefilled issue on GitHub. Nothing is sent without your tap.
+Long-press the bottom bar → **Report a bug**. The app collects diagnostics (app and agent versions, phone model, which sensors were found, the last lines of the agent log), hides the PC name, user name, IP addresses and phone serial, shows you the text, and opens a prefilled issue on GitHub. Nothing is sent without your tap.
 
 ## License
 

@@ -95,7 +95,14 @@ public class MainActivity extends Activity {
         pairedName = prefs.getString("pairedName", null);
         token = prefs.getString("token", null);
         dash = new DashView(this);
-        dash.setOnLongClickListener(v -> { showMenu(); return true; });
+        dash.setTiles(prefs.getString("tiles", DashView.DEFAULT_TILES));
+        dash.setOnTilesChanged(this::saveTiles);
+        dash.setOnTimerTap(this::showTimerMenu);
+        dash.setOnLongClickListener(v -> {
+            int slot = dash.touchedSlot();
+            if (slot >= 0) showTileMenu(slot); else showMenu();
+            return true;
+        });
         dash.setOnFn(() -> showFn(true));
         buttons = new ButtonsView(this);
         buttons.setSender(this::sendAction);
@@ -673,6 +680,31 @@ public class MainActivity extends Activity {
     }
 
     // ---------- menu ----------
+    private void saveTiles() { prefs.edit().putString("tiles", dash.tiles()).apply(); }
+
+    /** Long press on a tile: choose what it shows. The app menu is the last item. */
+    private void showTileMenu(int slot) {
+        java.util.List<String> kinds = new java.util.ArrayList<>(), items = new java.util.ArrayList<>();
+        for (int i = 0; i < DashView.KINDS.length; i++) {
+            String kind = DashView.KINDS[i];
+            if (!dash.available(kind)) continue;
+            kinds.add(kind);
+            items.add((kind.equals(dash.tileAt(slot)) ? "✓  " : "") + DashView.KIND_NAMES[i]);
+        }
+        items.add(L.t("Вернуть все плитки как было", "Reset all tiles"));
+        items.add(L.t("Меню приложения…", "App menu…"));
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(L.t("Что показывать в этой плитке", "What this tile shows"))
+                .setItems(items.toArray(new String[0]), (dlg, which) -> {
+                    hideBars();
+                    if (which < kinds.size()) dash.setTile(slot, kinds.get(which));
+                    else if (which == kinds.size()) { dash.setTiles(DashView.DEFAULT_TILES); saveTiles(); }
+                    else showMenu();
+                })
+                .setOnCancelListener(d -> hideBars())
+                .show();
+    }
+
     private void showMenu() {
         boolean land = prefs.getBoolean("landscape", true);
         String[] items = {
