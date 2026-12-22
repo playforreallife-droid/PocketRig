@@ -158,13 +158,20 @@ public class DashView extends View {
         if (e.getActionMasked() == MotionEvent.ACTION_UP && touchedSlot() >= 0) {
             float dx = e.getX() - downX, dy = e.getY() - downY;
             int slot = touchedSlot();
+            if (slot == videoSlot() && Math.abs(dx) < getWidth() * 0.18f) {      // sideways swipes still turn the page
+                cancelLongPress();
+                if (Math.hypot(dx, dy) < 14 * dp && SystemClock.elapsedRealtime() - tapDownAt < 350 && onVideoTap != null) onVideoTap.run();
+                return true;
+            }
             if (Math.abs(dy) > Math.min(getWidth(), getHeight()) * 0.1f && Math.abs(dx) < Math.abs(dy) * 0.7f) {   // up: next tile, down: previous
                 cancelLongPress();
                 stepTile(slot, dy < 0 ? 1 : -1);
                 return true;
             }
             if (Math.hypot(dx, dy) < 14 * dp && SystemClock.elapsedRealtime() - tapDownAt < 350) {
-                if ("timer".equals(slots[slot]) && onTimerTap != null) { cancelLongPress(); onTimerTap.run(); return true; }
+                if ("buttons".equals(tileAt(slot)) && tapLaunch(e.getX(), e.getY())) return true;
+                Runnable tap = "timer".equals(tileAt(slot)) ? onTimerTap : "cpu".equals(tileAt(slot)) ? onCpuTap : "mem".equals(tileAt(slot)) ? onMemTap : null;
+                if (tap != null) { cancelLongPress(); tap.run(); return true; }
             }
         }
         if (e.getActionMasked() == MotionEvent.ACTION_UP && !clockMode()) {
@@ -287,6 +294,8 @@ public class DashView extends View {
         p.setStyle(Paint.Style.FILL);
         p.setShader(null);
         p.setTextSize(size);
+        // grey captions need more light on a coloured tile or over a picture
+        if ((color == DIM || color == FAINT) && (curTint != 0 || curPic != null || (bgPic != 0 || bgColor != 0) && curSolid < 0.85f)) color = blend(color, Color.WHITE, color == DIM ? 0.6f : 0.55f);
         p.setColor(color);
         p.setTypeface(face);
         p.setTextAlign(a);
@@ -303,14 +312,24 @@ public class DashView extends View {
         return p.measureText(s);
     }
 
-    private float pad(RectF t) { return Math.max(12 * dp, Math.min(t.width(), t.height()) * 0.07f); }
+    private float pad(RectF t) { return Math.max(Math.min(12 * dp, unit), Math.min(t.width(), t.height()) * 0.07f); }
 
     /** Tile background and its header; returns the y where the content may start. */
     private float tile(Canvas c, RectF t, String title, String subtitle, int accent) {
         float rad = 18 * dp;
         p.setStyle(Paint.Style.FILL);
-        p.setShader(new LinearGradient(0, t.top, 0, t.bottom, TILE_TOP, TILE_BOTTOM, Shader.TileMode.CLAMP));
+        int top = curTint == 0 ? TILE_TOP : blend(TILE_TOP, curTint, 0.42f), bottom = curTint == 0 ? TILE_BOTTOM : blend(TILE_BOTTOM, curTint, 0.24f);
+        p.setColor(Color.BLACK);
+        p.setAlpha(Math.round(255 * curSolid));                    // applies to the shader too
+        p.setShader(curPic != null ? curPic.over(t) : new LinearGradient(0, t.top, 0, t.bottom, top, bottom, Shader.TileMode.CLAMP));
+        p.setFilterBitmap(true);
         c.drawRoundRect(t, rad, rad, p);
+        if (curPic != null) {                                   // the numbers must stay readable on any picture
+            p.setShader(null);
+            p.setColor(Color.argb(Math.round(110 * curSolid), 0, 0, 0));
+            c.drawRoundRect(t, rad, rad, p);
+        }
+        p.setAlpha(255);
         p.setShader(null);
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth(1 * dp);
@@ -453,36 +472,21 @@ public class DashView extends View {
         float w = getWidth(), h = getHeight();
         unit = Math.min(w, h) * 0.034f;
         if (clockMode()) { drawClock(c, w, h); return; }
-        p.setShader(new LinearGradient(0, 0, w * 0.3f, h, BG_TOP, BG_BOTTOM, Shader.TileMode.CLAMP));
-        p.setStyle(Paint.Style.FILL);
-        c.drawRect(0, 0, w, h, p);
-        p.setShader(null);
+        drawBackground(c, w, h);
+        curSolid = solid;
 
         float g = 10 * dp;
-        RectF fps, cpu, gpu, mem, strip;
-        if (w > h) {
-            float stripH = Math.max(48 * dp, h * 0.115f);
-            float bodyB = h - g - stripH - g;
-            fps = new RectF(g, g, g + w * 0.32f, bodyB);
-            float rx = fps.right + g, rw = w - g - rx;
-            float topH = (bodyB - g - g) * 0.66f;
-            cpu = new RectF(rx, g, rx + (rw - g) / 2, g + topH);
-            gpu = new RectF(cpu.right + g, g, w - g, g + topH);
-            mem = new RectF(rx, cpu.bottom + g, w - g, bodyB);
-            strip = new RectF(g, bodyB + g, w - g, h - g);
-        } else {
-            float stripH = Math.max(56 * dp, h * 0.075f);
-            float body = h - g * 6 - stripH;
-            fps = new RectF(g, g, w - g, g + body * 0.27f);
-            cpu = new RectF(g, fps.bottom + g, w - g, fps.bottom + g + body * 0.255f);
-            gpu = new RectF(g, cpu.bottom + g, w - g, cpu.bottom + g + body * 0.255f);
-            mem = new RectF(g, gpu.bottom + g, w - g, gpu.bottom + g + body * 0.22f);
-            strip = new RectF(g, mem.bottom + g, w - g, h - g);
+        boolean land = w > h;
+        float stripH = land ? Math.max(48 * dp, h * 0.115f) : Math.max(56 * dp, h * 0.075f);
+        RectF strip = new RectF(g, h - g - stripH, w - g, h - g);
+        place(new RectF(g, g, w - g, strip.top - g), g, land);
+        int covered = videoSlot();
+        if (covered >= 0 && !slotRect[covered].equals(videoRect)) {
+            videoRect.set(slotRect[covered]);
+            final RectF at = new RectF(videoRect);
+            post(() -> { if (onVideoRect != null) onVideoRect.accept(at); });
         }
-        drawSlot(c, 0, fps);
-        drawSlot(c, 1, cpu);
-        drawSlot(c, 2, gpu);
-        drawSlot(c, 3, mem);
+        for (int i = 0; i < tiles.size(); i++) if (i != covered) drawSlot(c, i);
         drawStrip(c, strip);
         if (stale()) drawOffline(c, w, h);
         if (animating) postInvalidateOnAnimation();
@@ -491,12 +495,174 @@ public class DashView extends View {
 
     private boolean weatherShown;
 
+    // ---------- a video over one tile (VideoBox plays it) ----------
+    private String videoKind;                           // the tile it covers, null = no video
+    private final RectF videoRect = new RectF();
+    private java.util.function.Consumer<RectF> onVideoRect;
+    private Runnable onVideoTap;
+
+    void setOnVideoRect(java.util.function.Consumer<RectF> r) { onVideoRect = r; }
+    void setOnVideoTap(Runnable r) { onVideoTap = r; }
+    void setVideo(String kind) { videoKind = kind; videoRect.setEmpty(); invalidate(); }
+
+    /** The covered tile; when it has left the layout, the largest one takes the video over. -1 = no video. */
+    private int videoSlot() {
+        if (videoKind == null) return -1;
+        int i = slotOf(videoKind, -1);
+        if (i >= 0) return i;
+        i = 0;
+        for (int j = 1; j < tiles.size(); j++) if (tiles.get(j).w * tiles.get(j).h > tiles.get(i).w * tiles.get(i).h) i = j;
+        return i;
+    }
+
     // ---------- customizable tiles ----------
-    static final String[] KINDS = {"auto", "fps", "cpu", "gpu", "mem", "clock", "weather", "net", "timer", "fans", "phone"};
+    static final String[] KINDS = {"auto", "fps", "cpu", "gpu", "mem", "clock", "weather", "net", "timer", "fans", "phone", "buttons"};
     static final String[] KIND_NAMES = {L.t("Умный FPS (без игры — часы)", "Smart FPS (clock when no game runs)"), "FPS",
             L.t("Процессор", "CPU"), L.t("Видеокарта", "GPU"), L.t("Память", "Memory"), L.t("Часы и дата", "Clock and date"), L.t("Погода", "Weather"),
-            L.t("Сеть", "Network"), L.t("Таймер ПК", "PC timer"), L.t("Вентиляторы", "Fans"), L.t("Батарея телефона", "Phone battery")};
-    static final String DEFAULT_TILES = "auto,cpu,gpu,mem";
+            L.t("Сеть", "Network"), L.t("Таймер ПК", "PC timer"), L.t("Вентиляторы", "Fans"), L.t("Батарея телефона", "Phone battery"),
+            L.t("Кнопки запуска", "Launch buttons")};
+    // ---------- layout: tiles on a 12 x 6 grid ----------
+    static final int COLS = 12, ROWS = 6, MIN_W = 3, MIN_H = 2, MAX_TILES = 8;
+    /** kind.x.y.w.h.color.picture.solid, comma separated; color is rrggbb or "-", picture is an id or 0,
+     *  solid is 20-100 % or 0 = as set for all tiles; the last two may be left out. The control window on the laptop writes the same format. */
+    static final String DEFAULT_LAYOUT = "auto.0.0.4.6.-,cpu.4.0.4.4.-,gpu.8.0.4.4.-,mem.4.4.8.2.-";
+    static final String[] COLORS = {"-", "3b82f6", "06b6d4", "10b981", "eab308", "f97316", "ef4444", "ec4899", "8b5cf6", "94a3b8"};
+    static final String[] COLOR_NAMES = {L.t("Обычный", "Default"), L.t("Синий", "Blue"), L.t("Бирюзовый", "Teal"), L.t("Зелёный", "Green"), L.t("Жёлтый", "Yellow"),
+            L.t("Оранжевый", "Orange"), L.t("Красный", "Red"), L.t("Розовый", "Pink"), L.t("Фиолетовый", "Purple"), L.t("Серый", "Grey")};
+
+    private static final class Tile {
+        String kind, color;
+        int x, y, w, h;
+        long pic;
+        int solid;
+    }
+
+    /** Null when the text is not a valid layout: unknown or repeated kinds, tiles outside the grid or overlapping. */
+    private static java.util.List<Tile> parseLayout(String spec) {
+        java.util.List<Tile> out = new java.util.ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        boolean[][] taken = new boolean[COLS][ROWS];
+        try {
+            for (String part : spec.split(",")) {
+                String[] a = part.split("\\.");
+                Tile t = new Tile();
+                t.kind = a[0];
+                t.x = Integer.parseInt(a[1]); t.y = Integer.parseInt(a[2]); t.w = Integer.parseInt(a[3]); t.h = Integer.parseInt(a[4]);
+                t.color = a[5];
+                t.pic = a.length > 6 ? Long.parseLong(a[6]) : 0;
+                t.solid = a.length > 7 ? Integer.parseInt(a[7]) : 0;
+                if (a.length > 8 || t.pic < 0 || t.solid != 0 && (t.solid < 20 || t.solid > 100) || !java.util.Arrays.asList(KINDS).contains(t.kind) || !seen.add(t.kind) || !t.color.matches("-|[0-9a-f]{6}")
+                        || t.x < 0 || t.y < 0 || t.w < MIN_W || t.h < MIN_H || t.x + t.w > COLS || t.y + t.h > ROWS) return null;
+                for (int i = t.x; i < t.x + t.w; i++) for (int j = t.y; j < t.y + t.h; j++) {
+                    if (taken[i][j]) return null;
+                    taken[i][j] = true;
+                }
+                out.add(t);
+            }
+        } catch (RuntimeException e) { return null; }
+        return out.size() > MAX_TILES ? null : out;
+    }
+
+    /** Layout with the default sizes for the four kinds that versions before 6.7 saved. */
+    static String fromOldTiles(String old) {
+        String[] a = old == null ? new String[0] : old.split(","), d = DEFAULT_LAYOUT.split(",");
+        if (a.length != 4) return DEFAULT_LAYOUT;
+        for (int i = 0; i < 4; i++) d[i] = a[i] + d[i].substring(d[i].indexOf('.'));
+        String s = String.join(",", d);
+        return parseLayout(s) == null ? DEFAULT_LAYOUT : s;
+    }
+
+    // screen background: colour, picture, and how solid the tiles are
+    private int bgColor;                    // 0 = the usual dark gradient
+    private float solid = 1f, curSolid = 1f;        // for all tiles, for the tile being drawn
+    private long bgPic;
+    private int curTint;                    // colour of the tile being drawn, 0 = none
+    private Picture curPic;                 // its picture, null = none
+
+    /** A picture from the laptop, ready to fill any rectangle. */
+    private static final class Picture {
+        final android.graphics.Bitmap b;
+        final android.graphics.BitmapShader shader;
+        private final android.graphics.Matrix m = new android.graphics.Matrix();
+
+        Picture(android.graphics.Bitmap b) {
+            this.b = b;
+            shader = new android.graphics.BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+        }
+
+        /** Fills the rectangle and cuts what sticks out. */
+        Shader over(RectF t) {
+            float k = Math.max(t.width() / b.getWidth(), t.height() / b.getHeight());
+            m.setScale(k, k);
+            m.postTranslate(t.centerX() - b.getWidth() * k / 2, t.centerY() - b.getHeight() * k / 2);
+            shader.setLocalMatrix(m);
+            return shader;
+        }
+    }
+
+    private final java.util.Map<Long, Picture> pictures = new java.util.HashMap<>();
+
+    void setPicture(long id, android.graphics.Bitmap b) { pictures.put(id, new Picture(b)); invalidate(); }
+    boolean hasPicture(long id) { return pictures.containsKey(id); }
+    /** Forgets the pictures that are not in use any more; true when there were any. */
+    boolean keepPictures(java.util.Set<Long> ids) { return pictures.keySet().retainAll(ids); }
+
+    /** Pictures the current look needs, loaded or not. */
+    java.util.Set<Long> neededPictures() {
+        java.util.Set<Long> ids = new java.util.HashSet<>();
+        for (Tile t : tiles) if (t.pic != 0) ids.add(t.pic);
+        if (bgPic != 0) ids.add(bgPic);
+        if (hasTile("buttons")) for (Launch b : launches) if (b.pic != 0) ids.add(b.pic);
+        return ids;
+    }
+
+    void setLook(String color, int opacity, long picture) {
+        bgPic = picture;
+        bgColor = color != null && color.matches("[0-9a-f]{6}") ? 0xFF000000 | Integer.parseInt(color, 16) : 0;
+        solid = Math.max(20, Math.min(100, opacity)) / 100f;
+        invalidate();
+    }
+
+    private void drawBackground(Canvas c, float w, float h) {
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(Color.BLACK);
+        int top = bgColor == 0 ? BG_TOP : blend(BG_TOP, bgColor, 0.45f), bottom = bgColor == 0 ? BG_BOTTOM : blend(BG_BOTTOM, bgColor, 0.22f);
+        p.setShader(new LinearGradient(0, 0, w * 0.3f, h, top, bottom, Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, w, h, p);
+        p.setShader(null);
+        Picture pic = pictures.get(bgPic);
+        if (pic == null) return;
+        r.set(0, 0, w, h);
+        p.setFilterBitmap(true);
+        p.setShader(pic.over(r));
+        c.drawRect(r, p);
+        p.setShader(null);
+    }
+
+    /** Where every tile goes: the grid in landscape, an automatic one or two column list in portrait. */
+    private void place(RectF area, float g, boolean land) {
+        int n = tiles.size();
+        for (int i = 0; i < n; i++) {
+            Tile t = tiles.get(i);
+            if (land) {
+                float cw = (area.width() + g) / COLS, ch = (area.height() + g) / ROWS;
+                slotRect[i].set(area.left + t.x * cw, area.top + t.y * ch, area.left + (t.x + t.w) * cw - g, area.top + (t.y + t.h) * ch - g);
+            } else {
+                int cols = n > 4 ? 2 : 1, rows = (n + cols - 1) / cols, row = i / cols, col = i % cols;
+                float cw = (area.width() + g) / cols, ch = (area.height() + g) / rows;
+                boolean alone = cols == 2 && i == n - 1 && col == 0;
+                slotRect[i].set(area.left + col * cw, area.top + row * ch, alone ? area.right : area.left + (col + 1) * cw - g, area.top + (row + 1) * ch - g);
+            }
+        }
+    }
+
+    /** Text and gauges follow the tile size: smaller in small tiles, larger in big ones. */
+    private static float scaleFor(RectF t, float unit) {
+        float k = t.width() > t.height() * 2.6f ? Math.min(t.height() / (7.6f * unit), t.width() / (20 * unit))
+                : Math.min(t.width() / (20.5f * unit), t.height() / (14.5f * unit));
+        return Math.max(0.6f, Math.min(1.6f, k));
+    }
+
     /** Programs that draw frames but are not games: smart FPS keeps showing the clock for them. */
     private static final java.util.Set<String> NOT_GAMES = new java.util.HashSet<>(java.util.Arrays.asList(
             "chrome", "msedge", "firefox", "opera", "brave", "browser", "yandex", "vivaldi", "msedgewebview2", "explorer", "claude", "telegram",
@@ -506,28 +672,41 @@ public class DashView extends View {
     private static final int[] BAT_COLORS = {RED, RED, YELLOW, GREEN, GREEN};
     private static final float[] BAT_POS = {0f, 0.12f, 0.27f, 0.42f, 1f};
 
-    private final RectF[] slotRect = {new RectF(), new RectF(), new RectF(), new RectF()};
-    private final String[] slots = DEFAULT_TILES.split(",");
-    private final String[] shown = new String[4], sliding = new String[4];
-    private final long[] slideAt = new long[4];
-    private final int[] slideDir = {1, 1, 1, 1};
-    private final WeatherScene[] tileScene = new WeatherScene[4];
+    private java.util.List<Tile> tiles = parseLayout(DEFAULT_LAYOUT);
+    private final RectF[] slotRect = new RectF[MAX_TILES];
+    { for (int i = 0; i < MAX_TILES; i++) slotRect[i] = new RectF(); }
+    private final String[] shown = new String[MAX_TILES], sliding = new String[MAX_TILES];
+    private final long[] slideAt = new long[MAX_TILES];
+    private final int[] slideDir = new int[MAX_TILES];
+    { java.util.Arrays.fill(slideDir, 1); }
+    private final WeatherScene[] tileScene = new WeatherScene[MAX_TILES];
     private final Path slotClip = new Path();
     private long gameAt;
     private final float[] downHist = new float[HIST], upHist = new float[HIST];
-    private Runnable onTilesChanged, onTimerTap;
+    private Runnable onTilesChanged, onTimerTap, onCpuTap, onMemTap;
+    void setOnLoadTap(Runnable cpu, Runnable mem) { onCpuTap = cpu; onMemTap = mem; }
 
     void setOnTilesChanged(Runnable r) { onTilesChanged = r; }
     void setOnTimerTap(Runnable r) { onTimerTap = r; }
-    String tiles() { return String.join(",", slots); }
-    String tileAt(int i) { return slots[i]; }
+    String tileAt(int i) { return tiles.get(i).kind; }
+    boolean hasTile(String kind) { return slotOf(kind, -1) >= 0; }
+    String colorAt(int i) { return tiles.get(i).color; }
+    boolean hasPictureAt(int i) { return tiles.get(i).pic != 0; }
+    void setTileColor(int i, String color) { tiles.get(i).color = color; tiles.get(i).pic = 0; tilesChanged(); }
 
-    void setTiles(String s) {
-        String[] a = s == null ? new String[0] : s.split(",");
-        java.util.List<String> known = java.util.Arrays.asList(KINDS);
-        if (a.length != 4 || !known.containsAll(java.util.Arrays.asList(a)) || new java.util.HashSet<>(java.util.Arrays.asList(a)).size() != 4)
-            a = DEFAULT_TILES.split(",");
-        System.arraycopy(a, 0, slots, 0, 4);
+    String layout() {
+        StringBuilder b = new StringBuilder();
+        for (Tile t : tiles)
+            b.append(b.length() == 0 ? "" : ",").append(t.kind).append('.').append(t.x).append('.').append(t.y).append('.')
+                    .append(t.w).append('.').append(t.h).append('.').append(t.color).append('.').append(t.pic).append('.').append(t.solid);
+        return b.toString();
+    }
+
+    void setLayout(String spec) {
+        java.util.List<Tile> t = spec == null ? null : parseLayout(spec);
+        tiles = t != null ? t : parseLayout(DEFAULT_LAYOUT);
+        java.util.Arrays.fill(shown, null);             // no slide animation: the tiles themselves moved
+        java.util.Arrays.fill(sliding, null);
         invalidate();
     }
 
@@ -535,30 +714,30 @@ public class DashView extends View {
     boolean available(String kind) { return !"fans".equals(kind) || num(data, "pc", "fan1") >= 0 || num(data, "pc", "fan2") >= 0; }
 
     private int slotOf(String kind, int except) {
-        for (int i = 0; i < 4; i++) if (i != except && slots[i].equals(kind)) return i;
+        for (int i = 0; i < tiles.size(); i++) if (i != except && tiles.get(i).kind.equals(kind)) return i;
         return -1;
     }
 
     /** Tile under the finger of the current touch, or -1 (status strip, night clock). */
     int touchedSlot() {
         if (clockMode()) return -1;
-        for (int i = 0; i < 4; i++) if (slotRect[i].contains(downX, downY)) return i;
+        for (int i = 0; i < tiles.size(); i++) if (slotRect[i].contains(downX, downY)) return i;
         return -1;
     }
 
     /** Puts a kind into a tile; when another tile already shows it, the two swap. */
     void setTile(int i, String kind) {
         int other = slotOf(kind, i);
-        if (other >= 0) slots[other] = slots[i];
-        slots[i] = kind;
+        if (other >= 0) tiles.get(other).kind = tiles.get(i).kind;
+        tiles.get(i).kind = kind;
         tilesChanged();
     }
 
     /** Next (dir 1) or previous (-1) kind that no other tile shows. */
     private void stepTile(int i, int dir) {
-        int k = java.util.Arrays.asList(KINDS).indexOf(slots[i]);
+        int k = java.util.Arrays.asList(KINDS).indexOf(tiles.get(i).kind);
         do k = (k + dir + KINDS.length) % KINDS.length; while (slotOf(KINDS[k], i) >= 0 || !available(KINDS[k]));
-        slots[i] = KINDS[k];
+        tiles.get(i).kind = KINDS[k];
         slideDir[i] = dir;
         performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
         tilesChanged();
@@ -578,15 +757,29 @@ public class DashView extends View {
 
     /** What the tile really shows now: smart FPS turns into the clock (or weather) while no game runs. */
     private String resolve(int i) {
-        if (!"auto".equals(slots[i])) return slots[i];
+        if (!"auto".equals(tiles.get(i).kind)) return tiles.get(i).kind;
         if (gameAt != 0 && SystemClock.elapsedRealtime() - gameAt < 10_000) return "fps";
         if (slotOf("clock", i) < 0) return "clock";
         if (weather != null && slotOf("weather", i) < 0) return "weather";
         return "fps";
     }
 
-    private void drawSlot(Canvas c, int i, RectF t) {
-        slotRect[i].set(t);
+    private void drawSlot(Canvas c, int i) {
+        RectF t = slotRect[i];
+        String color = tiles.get(i).color;
+        float base = unit;
+        curTint = "-".equals(color) ? 0 : 0xFF000000 | Integer.parseInt(color, 16);
+        curPic = pictures.get(tiles.get(i).pic);
+        curSolid = tiles.get(i).solid == 0 ? solid : tiles.get(i).solid / 100f;
+        unit = base * scaleFor(t, base);
+        drawSlotContent(c, i, t);
+        unit = base;
+        curTint = 0;
+        curPic = null;
+        curSolid = solid;
+    }
+
+    private void drawSlotContent(Canvas c, int i, RectF t) {
         String kind = resolve(i);
         long now = SystemClock.elapsedRealtime();
         if (shown[i] == null) shown[i] = kind;
@@ -616,7 +809,10 @@ public class DashView extends View {
         c.restore();
     }
 
+    private boolean smartLabel;             // the tile being drawn gets the "waiting for a game" caption on top
+
     private void drawKind(Canvas c, int i, String kind, RectF t) {
+        smartLabel = "auto".equals(tiles.get(i).kind) && ("clock".equals(kind) || "weather".equals(kind));
         switch (kind) {
             case "cpu": drawChip(c, t, L.t("ПРОЦЕССОР", "CPU"), "cpu", BLUE, cpuHist); break;
             case "gpu": drawChip(c, t, L.t("ВИДЕОКАРТА", "GPU"), "gpu", PURPLE, gpuHist); break;
@@ -627,9 +823,10 @@ public class DashView extends View {
             case "timer": drawTimerTile(c, t); break;
             case "fans": drawFansTile(c, t); break;
             case "phone": drawPhoneTile(c, t); break;
+            case "buttons": drawButtonsTile(c, t); break;
             default: drawFps(c, t);
         }
-        if ("auto".equals(slots[i]) && ("clock".equals(kind) || "weather".equals(kind))) {   // tells smart FPS from the plain clock
+        if (smartLabel) {                                       // tells smart FPS from the plain clock
             float pd = pad(t), s = unit * 0.78f, y = t.top + pd + s * 0.8f;
             p.setShader(null);
             p.setStyle(Paint.Style.FILL);
@@ -668,23 +865,162 @@ public class DashView extends View {
         float big = fit(tm, t.height() * 0.5f, w * 0.94f, thinFace), ds = unit * 1.3f;
         String wx = weather == null ? null : deg(weather.optDouble("temp")) + "  " + describe(weather.optInt("code"));
         float total = big * 0.72f + ds * 1.7f + (wx == null ? 0 : ds * 1.5f);
-        float y = t.centerY() - total / 2 + big * 0.72f;
+        float y = t.centerY() - total / 2, head = t.top + pad(t) + unit * 1.3f;
+        if (smartLabel && y < head) {                           // small tile: keep clear of the caption
+            float room = t.bottom - pad(t) * 0.8f - head, k = Math.min(1, room / total);
+            big *= k; ds *= k; total *= k;
+            y = head + (room - total) / 2;
+        }
+        y += big * 0.72f;
         text(c, tm, cx, y, big, TEXT, thinFace, Paint.Align.CENTER, 0);
         y += ds * 1.7f;
         centered(c, d, cx, y, ds, w, DIM, labelFace);
-        if (wx != null) centered(c, wx, cx, y + ds * 1.5f, unit * 1.05f, w, FAINT, labelFace);
+        if (wx != null) centered(c, wx, cx, y + ds * 1.5f, ds * 0.8f, w, FAINT, labelFace);
     }
 
-    private void drawWeatherTile(Canvas c, int i, RectF t) {
-        if (weather == null) {
-            tile(c, t, L.t("ПОГОДА", "WEATHER"), null, CYAN);
-            centered(c, weatherNote != null ? weatherNote : L.t("Город задаётся в меню приложения", "Set your city in the app menu"), t.centerX(), t.centerY() + unit * 0.4f,
-                    unit, t.width() - 2 * pad(t), DIM, labelFace);
+    // ---------- launch buttons ----------
+    /** A program, file or site on the laptop; what it opens is known only there. */
+    private static final class Launch {
+        String id, name;
+        long pic;
+        boolean full;                       // the picture fills the button, otherwise it is an icon
+        int state;                          // 1 sent, 2 started, 3 failed
+        long stateAt;
+        final RectF r = new RectF();
+    }
+
+    private java.util.List<Launch> launches = new java.util.ArrayList<>();
+    private java.util.function.Consumer<String> onLaunch;
+
+    void setOnLaunch(java.util.function.Consumer<String> r) { onLaunch = r; }
+
+    void setLaunches(org.json.JSONArray a) {
+        java.util.List<Launch> list = new java.util.ArrayList<>();
+        for (int i = 0; a != null && i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o == null) continue;
+            Launch b = new Launch();
+            b.id = o.optString("id");
+            b.name = o.optString("name");
+            b.pic = o.optLong("pic");
+            b.full = o.optBoolean("full");
+            for (Launch old : launches) if (old.id.equals(b.id)) { b.state = old.state; b.stateAt = old.stateAt; }
+            list.add(b);
+        }
+        launches = list;
+        invalidate();
+    }
+
+    void setLaunchState(String id, int state) {
+        for (Launch b : launches) if (b.id.equals(id)) { b.state = state; b.stateAt = SystemClock.elapsedRealtime(); }
+        invalidate();
+    }
+
+    private boolean tapLaunch(float x, float y) {
+        for (Launch b : launches) {
+            if (!b.r.contains(x, y)) continue;
+            cancelLongPress();
+            if (b.state == 1 && SystemClock.elapsedRealtime() - b.stateAt < 1500) return true;     // already on its way
+            performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+            setLaunchState(b.id, 1);
+            if (onLaunch != null) onLaunch.accept(b.id);
+            return true;
+        }
+        return false;
+    }
+
+    /** The text, cut with an ellipsis when even a slightly smaller size does not fit. */
+    private void label(Canvas c, String s, float x, float y, float size, float width, int color, Paint.Align align) {
+        float k = Math.max(size * 0.8f, fit(s, size, width, labelFace));
+        if (textWidth(s, k, labelFace) > width) {
+            int n = s.length();
+            while (n > 1 && textWidth(s.substring(0, n).trim() + "…", k, labelFace) > width) n--;
+            s = s.substring(0, n).trim() + "…";
+        }
+        text(c, s, x, y, k, color, labelFace, align, 0);
+    }
+
+    private void drawButtonsTile(Canvas c, RectF t) {
+        tile(c, t, null, null, 0);
+        int n = launches.size();
+        if (n == 0) {
+            float w = t.width() - 2 * pad(t);
+            centered(c, L.t("Кнопок пока нет", "No buttons yet"), t.centerX(), t.centerY() - unit * 0.3f, unit * 1.4f, w, TEXT, labelFace);
+            centered(c, L.t("добавь их в окне PocketRig на компьютере", "add them in the PocketRig window on the PC"), t.centerX(), t.centerY() + unit * 1.4f, unit * 0.95f, w, DIM, labelFace);
             return;
         }
+        float pd = Math.min(10 * dp, pad(t)), g = 7 * dp, w = t.width() - 2 * pd, h = t.height() - 2 * pd;
+        int cols = 1;
+        float best = 0;
+        for (int k = 1; k <= n; k++) {                          // the grid with the largest buttons
+            int rows = (n + k - 1) / k;
+            float cw = (w - (k - 1) * g) / k, ch = (h - (rows - 1) * g) / rows, score = Math.min(cw, ch * 1.15f);
+            if (score > best) { best = score; cols = k; }
+        }
+        int rows = (n + cols - 1) / cols;
+        float cw = (w - (cols - 1) * g) / cols, ch = (h - (rows - 1) * g) / rows;
+        long now = SystemClock.elapsedRealtime();
+        for (int i = 0; i < n; i++) {
+            Launch b = launches.get(i);
+            float x = t.left + pd + (i % cols) * (cw + g), y = t.top + pd + (i / cols) * (ch + g);
+            b.r.set(x, y, x + cw, y + ch);
+            drawLaunch(c, b, now);
+        }
+    }
+
+    private void drawLaunch(Canvas c, Launch b, long now) {
+        RectF q = b.r;
+        float rad = Math.min(12 * dp, q.height() * 0.25f), w = q.width(), h = q.height(), size = Math.min(unit * 1.15f, h * 0.24f);
+        size = Math.max(size, Math.min(9 * dp, h * 0.3f));
+        Picture pic = pictures.get(b.pic);
+        boolean active = b.state != 0 && now - b.stateAt < (b.state == 1 ? 4000 : 1300);
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(null);
+        if (pic != null && b.full) {
+            p.setColor(Color.BLACK);
+            p.setFilterBitmap(true);
+            p.setShader(pic.over(q));
+            c.drawRoundRect(q, rad, rad, p);
+            p.setShader(new LinearGradient(0, q.bottom - size * 2.6f, 0, q.bottom, 0, 0xC0000000, Shader.TileMode.CLAMP));     // under the name
+            c.drawRoundRect(q, rad, rad, p);
+            p.setShader(null);
+            label(c, b.name, q.centerX(), q.bottom - size * 0.65f, size, w - size, TEXT, Paint.Align.CENTER);
+        } else {
+            p.setColor(Color.argb(active ? 48 : 22, 255, 255, 255));
+            c.drawRoundRect(q, rad, rad, p);
+            boolean wide = w > h * 1.9f;
+            float ic = wide ? Math.min(h * 0.62f, w * 0.3f) : Math.min(w * 0.62f, h - size * 2.5f);
+            float ix = wide ? q.left + h * 0.2f : q.centerX() - ic / 2, iy = wide ? q.centerY() - ic / 2 : q.top + (h - size * 1.75f - ic) / 2;
+            r.set(ix, iy, ix + ic, iy + ic);
+            if (pic != null) {
+                float k = Math.min(ic / pic.b.getWidth(), ic / pic.b.getHeight()), pw = pic.b.getWidth() * k / 2, ph = pic.b.getHeight() * k / 2;
+                float mx = r.centerX(), my = r.centerY();
+                r.set(mx - pw, my - ph, mx + pw, my + ph);
+                p.setColor(Color.BLACK);
+                p.setFilterBitmap(true);
+                c.drawBitmap(pic.b, null, r, p);
+            } else {                                            // a site has no icon: its first letter
+                p.setColor(Color.argb(70, 56, 189, 248));
+                c.drawCircle(r.centerX(), r.centerY(), ic / 2, p);
+                String first = b.name.isEmpty() ? "?" : b.name.substring(0, 1).toUpperCase(new Locale("ru"));
+                text(c, first, r.centerX(), r.centerY() + ic * 0.19f, ic * 0.52f, TEXT, labelFace, Paint.Align.CENTER, 0);
+            }
+            if (wide) { float x = ix + ic + h * 0.18f; label(c, b.name, x, q.centerY() + size * 0.42f, size * 1.15f, q.right - h * 0.15f - x, TEXT, Paint.Align.LEFT); }
+            else label(c, b.name, q.centerX(), q.bottom - size * 0.75f, size, w - size * 0.7f, TEXT, Paint.Align.CENTER);
+        }
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(active ? 2.5f * dp : dp);
+        p.setColor(!active ? BORDER : b.state == 1 ? CYAN : b.state == 2 ? GREEN : RED);
+        c.drawRoundRect(q, rad, rad, p);
+        p.setStyle(Paint.Style.FILL);
+        if (active) postInvalidateDelayed(200);
+    }
+
+    private void drawTileSky(Canvas c, int i, RectF t) {
         weatherShown = true;
         if (tileScene[i] == null) tileScene[i] = new WeatherScene(dp * 0.7f);
-        c.save();
+        if (curSolid < 1) c.saveLayerAlpha(t, Math.round(255 * curSolid));
+        else c.save();
         slotClip.reset();
         slotClip.addRoundRect(t, 18 * dp, 18 * dp, Path.Direction.CW);
         c.clipPath(slotClip);
@@ -694,12 +1030,23 @@ public class DashView extends View {
         c.restore();
         p.setStyle(Paint.Style.FILL);
         p.setShader(null);
-        p.setColor(Color.argb(38, 110, 140, 190));              // the scene is tuned for a dark room: lift it to the other tiles
+        p.setColor(Color.argb(Math.round(38 * curSolid), 110, 140, 190));              // the scene is tuned for a dark room: lift it to the other tiles
         c.drawRoundRect(t, 18 * dp, 18 * dp, p);
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth(dp);
         p.setColor(BORDER);
         c.drawRoundRect(t, 18 * dp, 18 * dp, p);
+    }
+
+    private void drawWeatherTile(Canvas c, int i, RectF t) {
+        if (weather == null) {
+            tile(c, t, L.t("ПОГОДА", "WEATHER"), null, CYAN);
+            centered(c, weatherNote != null ? weatherNote : L.t("Город задаётся в меню приложения", "Set your city in the app menu"), t.centerX(), t.centerY() + unit * 0.4f,
+                    unit, t.width() - 2 * pad(t), DIM, labelFace);
+            return;
+        }
+        if (curTint != 0 || curPic != null) tile(c, t, null, null, 0);          // own colour or picture instead of the sky
+        else drawTileSky(c, i, t);
 
         String temp = deg(weather.optDouble("temp")), what = describe(weather.optInt("code"));
         String feels = L.t("ощущается ", "feels like ") + deg(weather.optDouble("feels")) + L.t("  ·  ветер ", "  ·  wind ") + Math.round(weather.optDouble("wind") / 3.6) + L.t(" м/с", " m/s");
@@ -939,18 +1286,18 @@ public class DashView extends View {
         double vUsed = num(data, "gpu", "mem_used") / 1024, vTotal = num(data, "gpu", "mem_total") / 1024;
         if (t.width() < t.height() * 2.2f) {                     // tall or square tile: one ring above the other
             float rowH = (t.bottom - pd * 0.6f - top) / 2, rr = Math.min(rowH * 0.36f, t.width() * 0.16f);
-            ring(c, t.left + pd, top + rowH * 0.5f, rr, L.t("ОЗУ", "RAM"), used, used + avail, CYAN, "mr");
-            ring(c, t.left + pd, top + rowH * 1.5f, rr, L.t("ВИДЕОПАМЯТЬ", "VRAM"), vUsed, vTotal, PURPLE, "mv");
+            ring(c, t.left + pd, t.right - pd * 0.5f, top + rowH * 0.5f, rr, L.t("ОЗУ", "RAM"), used, used + avail, CYAN, "mr");
+            ring(c, t.left + pd, t.right - pd * 0.5f, top + rowH * 1.5f, rr, L.t("ВИДЕОПАМЯТЬ", "VRAM"), vUsed, vTotal, PURPLE, "mv");
             return;
         }
         float half = (t.width() - pd * 3) / 2;
         float cy = top + (t.bottom - top) / 2;
         float rad = Math.min((t.bottom - top) * 0.32f, half * 0.16f);
-        ring(c, t.left + pd, cy, rad, L.t("ОЗУ", "RAM"), used, used + avail, CYAN, "mr");
-        ring(c, t.left + pd * 2 + half, cy, rad, L.t("ВИДЕОПАМЯТЬ", "VRAM"), vUsed, vTotal, PURPLE, "mv");
+        ring(c, t.left + pd, t.left + pd + half, cy, rad, L.t("ОЗУ", "RAM"), used, used + avail, CYAN, "mr");
+        ring(c, t.left + pd * 2 + half, t.right - pd * 0.5f, cy, rad, L.t("ВИДЕОПАМЯТЬ", "VRAM"), vUsed, vTotal, PURPLE, "mv");
     }
 
-    private void ring(Canvas c, float left, float cy, float rad, String label, double used, double total, int color, String key) {
+    private void ring(Canvas c, float left, float right, float cy, float rad, String label, double used, double total, int color, String key) {
         float stroke = rad * 0.22f;
         float cx = left + rad + stroke;
         double fracRaw = total > 0 ? used / total : Double.NaN;
@@ -973,7 +1320,8 @@ public class DashView extends View {
         text(c, Float.isNaN(frac) ? "—" : Math.round(frac * 100) + "%", cx, cy + rad * 0.2f, rad * 0.55f, TEXT, numFace, Paint.Align.CENTER, 0);
 
         float x = cx + rad + stroke + unit * 1.0f;
-        text(c, label, x, cy - unit * 0.9f, unit * 0.72f, DIM, labelFace, Paint.Align.LEFT, 0.12f);
+        float ls = unit * 0.72f, wide = textWidth(label, ls, labelFace) + 0.12f * ls * label.length();        // with the letter spacing
+        text(c, label, x, cy - unit * 0.9f, Math.min(ls, ls * (right - x) / wide), DIM, labelFace, Paint.Align.LEFT, 0.12f);
         String v = Double.isNaN(used) ? "—" : String.format(Locale.US, "%.1f", used);
         float vs = unit * 1.6f;
         text(c, v, x, cy + vs * 0.55f, vs, TEXT, numFace, Paint.Align.LEFT, 0);

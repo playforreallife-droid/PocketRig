@@ -15,3 +15,14 @@ __pycache__/
 
 # release files
 build-release/
+
+# settings and copies made by the control window
+agent/buttons.json
+agent/buttons/
+agent/icons/
+agent/pictures/
+agent/video/
+agent/language.txt
+agent/*.lnk
+agent/pause
+agent/no_wifi

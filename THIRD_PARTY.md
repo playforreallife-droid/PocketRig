@@ -12,6 +12,7 @@ with `winget`; each one stays under its own license.
 | Android SDK Platform-Tools (adb) | USB link to the phone | https://developer.android.com/tools/releases/platform-tools | Android Software Development Kit License |
 | FFmpeg (Gyan.dev build, via winget) | screen capture and hardware video encoding | https://www.gyan.dev/ffmpeg/builds/ | GPL-3.0 (this build) |
 | Python | runs the agent | https://www.python.org | PSF License |
+| YouTube embedded player | YouTube videos on a tile (web player, optional) | https://developers.google.com/youtube/iframe_api_reference | YouTube Terms of Service |
 | Open-Meteo | weather on the night clock (web API, optional) | https://open-meteo.com | data CC BY 4.0 |
 
 FFmpeg runs as a separate program that the agent starts; it is not linked into PocketRig.

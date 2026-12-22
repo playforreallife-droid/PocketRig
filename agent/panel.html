@@ -1,0 +1,1012 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PocketRig</title>
+<link rel="icon" href="/ui/icon.ico">
+<style>
+:root {
+  --bg: #0b0f17; --card: #151a25; --card2: #1b2130; --line: #ffffff17; --text: #f0f3f8; --dim: #98a3b8; --faint: #6b768c;
+  --green: #22e3a0; --yellow: #ffc53d; --red: #ff5a5f; --cyan: #38bdf8; --purple: #a879ff;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 "Segoe UI", system-ui, sans-serif; }
+main { max-width: 1120px; margin: 0 auto; padding: 20px; display: grid; gap: 16px; }
+h1 { font-size: 22px; font-weight: 600; margin: 0; }
+h2 { font-size: 16px; font-weight: 600; margin: 0; }
+p { margin: 0; }
+header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+header .grow { flex: 1; }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; min-width: 0; }
+.hint { color: var(--dim); font-size: 13.5px; }
+button, input { font: inherit; color: inherit; }
+button { background: var(--card2); border: 1px solid var(--line); border-radius: 9px; padding: 7px 14px; cursor: pointer; }
+button:hover { border-color: #ffffff40; }
+button:active { transform: translateY(1px); }
+button.main { background: var(--green); border-color: var(--green); color: #04140e; font-weight: 600; }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+input { background: #0d121c; border: 1px solid var(--line); border-radius: 9px; padding: 7px 12px; min-width: 0; }
+
+.status { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px 24px; padding: 16px 18px; }
+.status > div { min-width: 0; }
+.status b { display: block; font-weight: 600; }
+.status b::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; background: var(--faint); }
+.status .ok b::before { background: var(--green); }
+.status .warn b::before { background: var(--yellow); }
+.status .bad b::before { background: var(--red); }
+.status span { color: var(--dim); font-size: 13.5px; }
+
+.top { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.top .hint { flex: 1; min-width: 200px; }
+.editor { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 20px; align-items: start; }
+.device { background: #05070b; border: 7px solid #2b3345; border-radius: 26px; padding: 9px; aspect-ratio: 20 / 9; display: grid; gap: 8px; position: relative;
+  grid-template-rows: minmax(0, 1fr) 11.5%; background-size: cover; background-position: center; }
+.grid { position: relative; margin: -4px; touch-action: none; }
+/* the space between tiles is the background, so only the face, corners and button of a tile catch the mouse */
+.slot { position: absolute; padding: 4px; cursor: grab; user-select: none; outline: none; pointer-events: none; }
+.slot > * { pointer-events: auto; }
+.slot.live { z-index: 2; cursor: grabbing; }
+.slot.live .face { opacity: .85; }
+.face { height: 100%; border: 1px solid var(--line); border-radius: 12px; position: relative; overflow: hidden; container-type: size; display: flex; }
+.face > * { pointer-events: none; position: relative; }
+.face > .pic { position: absolute; inset: 0; }
+.slot:hover .face { border-color: #ffffff50; }
+.slot.sel .face { border-color: var(--green); box-shadow: 0 0 0 1px var(--green); }
+.slot.over .face { border-color: var(--cyan); box-shadow: 0 0 0 2px var(--cyan); }
+.slot:focus-visible .face { box-shadow: 0 0 0 2px var(--cyan); }
+.slot .name { position: absolute; top: 6px; left: 10px; right: 10px; font-size: 12px; color: #b9c2d3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.paint { position: absolute; top: 9px; right: 11px; width: 26px; height: 26px; padding: 0; display: grid; place-items: center; border-radius: 50%;
+  background: #0b0f17cc; border-color: #ffffff30; opacity: 0; }
+.slot:hover .paint, .slot.sel .paint, .paint:focus-visible { opacity: 1; }
+.slot:hover .name, .slot.sel .name { right: 38px; }
+#bgBtn { position: absolute; left: 50%; bottom: -24px; transform: translateX(-50%); display: flex; align-items: center; gap: 7px; padding: 5px 14px; font-size: 13.5px;
+  border: 2px solid #2b3345; border-radius: 99px; background: var(--card2); }
+#bgBtn:hover { border-color: #ffffff60; }
+.device.over { border-color: var(--cyan); }
+.filedrag .strip { border: 2px dashed var(--cyan); color: var(--text); justify-content: center; }
+.pop { position: fixed; inset: auto; margin: 0; width: 306px; padding: 16px; background: var(--card2); color: var(--text); border: 1px solid #ffffff30; border-radius: 14px;
+  box-shadow: 0 12px 40px #000a; }
+.pop:popover-open { display: grid; gap: 13px; }
+.pop .row { margin: 0; }
+.pop button { background: #262e42; }
+.pop .swatch[aria-pressed=true] { box-shadow: 0 0 0 2px var(--card2), 0 0 0 4px var(--text); }
+#note, .bad { color: var(--yellow); }
+.face > .btns { position: absolute; inset: 25px 6px 6px; display: grid; gap: 5px; }
+.lb { min-width: 0; min-height: 0; border: 1px solid var(--line); border-radius: 8px; background: #ffffff14; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 2px; overflow: hidden; pointer-events: auto; cursor: pointer; container-type: size; font-size: 11px; background-size: cover; background-position: center; }
+.lb:hover { border-color: #ffffff70; }
+.lb.over { border-color: var(--cyan); box-shadow: 0 0 0 1px var(--cyan); }
+.lb img { width: min(62cqw, 58cqh); height: min(62cqw, 58cqh); object-fit: contain; }
+.lb i { font: 600 min(40cqh, 26px)/1 "Segoe UI", sans-serif; color: var(--cyan); }
+.lb span { max-width: 94%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
+@container (max-height: 34px) { .lb span { display: none; } }
+.lb.full { justify-content: flex-end; } .lb.full span { text-shadow: 0 1px 3px #000, 0 0 6px #000; }
+.lb.add { border-style: dashed; background: none; color: var(--dim); } .lb.add i { color: inherit; }
+.face > .vid { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 6px 10px; text-align: center;
+  background: #0b0e14 center / cover; font-size: 12.5px; }
+.vid i { font: 600 min(34cqh, 34px)/1 "Segoe UI", sans-serif; color: #fff; text-shadow: 0 1px 6px #000; }
+.vid span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 4px #000; }
+.vid button { pointer-events: auto; padding: 2px 11px; font-size: 12.5px; background: #0b0f17d9; border-color: #ffffff40; }
+@container (max-height: 88px) { .vid i { display: none; } }
+#picker { width: 360px; }
+#apps { height: 300px; overflow: hidden auto; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 2px; margin: 0 -6px; }
+#apps button { display: flex; align-items: center; gap: 11px; text-align: left; background: none; border-color: transparent; padding: 5px 8px; }
+#apps button:hover, #apps button:focus-visible { background: #2c3550; }
+#apps img { width: 28px; height: 28px; object-fit: contain; flex: none; }
+#apps span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pop form { display: flex; gap: 8px; } .pop form input { flex: 1; }
+.slot .val { margin: auto; padding-top: 12px; font-size: clamp(13px, min(15cqw, 30cqh), 34px); font-weight: 600; font-variant-numeric: tabular-nums; text-align: center; line-height: 1.15; white-space: nowrap; }
+.slot .val small { display: block; font-size: clamp(10px, .45em, 13px); font-weight: 400; color: #b9c2d3; }
+@container (max-height: 62px) { .slot .val small { display: none; } }
+#code b { color: var(--green); font-size: 20px; letter-spacing: 1px; white-space: nowrap; }
+.handle { position: absolute; width: 20px; height: 20px; display: none; }
+.handle::after { content: ""; position: absolute; inset: 5px; border-radius: 50%; background: var(--green); border: 2px solid #05070b; }
+.slot.sel .handle { display: block; }
+.handle.nw { left: -4px; top: -4px; cursor: nwse-resize; } .handle.se { right: -4px; bottom: -4px; cursor: nwse-resize; }
+.handle.ne { right: -4px; top: -4px; cursor: nesw-resize; } .handle.sw { left: -4px; bottom: -4px; cursor: nesw-resize; }
+.strip { border: 1px solid var(--line); border-radius: 12px; color: #8d98ad; font-size: 12.5px; display: flex; align-items: center; padding: 0 12px;
+  white-space: nowrap; overflow: hidden; }
+.tools { display: flex; align-items: center; gap: 10px 18px; flex-wrap: wrap; margin-top: 32px; }
+.tools .hint { flex: 1; min-width: 220px; }
+.count { display: flex; align-items: center; gap: 8px; }
+.count button { width: 36px; padding: 6px 0; }
+.count b { min-width: 1.2em; text-align: center; }
+.colors { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.swatch { width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 2px solid #ffffff30; }
+.swatch[aria-pressed=true] { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--text); }
+.colors input[type=color] { width: 40px; height: 30px; padding: 2px; cursor: pointer; }
+.field { display: grid; gap: 8px; }
+input[type=range] { padding: 0; width: 100%; accent-color: var(--green); }
+.kinds { display: grid; gap: 6px; grid-template-columns: 1fr 1fr; }
+.kinds button { text-align: left; padding: 7px 11px; cursor: grab; font-size: 14px; }
+.kinds button.used { color: var(--faint); background: transparent; }
+.kinds button.here { border-color: var(--green); color: var(--text); }
+
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.row input { flex: 1; }
+details summary { cursor: pointer; font-weight: 600; }
+pre { margin: 12px 0 0; max-height: 260px; overflow: auto; background: #0a0e15; border-radius: 9px; padding: 12px; font: 12.5px/1.5 Consolas, monospace;
+  color: var(--dim); white-space: pre-wrap; overflow-wrap: anywhere; }
+#gone, #refused { background: #3a1c22; border-color: #ff5a5f66; }
+.off { opacity: .4; filter: grayscale(1); }
+[hidden] { display: none !important; }
+@media (max-width: 760px) { .editor, .two { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>PocketRig</h1>
+    <span class="grow"></span>
+    <button id="language" lang="ru">Русский</button>
+    <button id="pause" data-ru="Поставить на паузу">Pause</button>
+    <button id="restart" data-ru="Перезапустить">Restart</button>
+  </header>
+
+  <section id="gone" hidden><b id="goneTitle"></b><p id="goneText"></p></section>
+
+  <section id="refused" hidden><b data-ru="Агент не принял изменение">The agent did not accept the change</b><p data-ru="Закрой это окно и открой заново.">Close this window and open it again.</p></section>
+
+  <section class="status" aria-label="Status" data-ru-aria-label="Состояние">
+    <div id="sPhone"><b data-ru="Телефон">Phone</b><span></span></div>
+    <div id="sSensors"><b data-ru="Датчики">Sensors</b><span></span></div>
+    <div id="sFps"><b>FPS</b><span></span></div>
+    <div id="sTemp"><b data-ru="Температура">Temperature</b><span></span></div>
+  </section>
+
+  <section>
+    <div class="top">
+      <h2 data-ru="Экран телефона">Phone screen</h2>
+      <p class="hint" id="sync" role="status"></p>
+      <button id="reset" data-ru="Вернуть как было">Reset layout</button>
+    </div>
+    <div class="editor">
+      <div>
+        <div class="device" id="device"><div class="grid" id="grid"></div><div class="strip" id="strip"></div><button id="bgBtn"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.6 0 2.2-1 1.8-2.2-.5-1.5.4-2.8 2-2.8H18a3 3 0 0 0 3-3c0-5.5-4-10-9-10z"/><circle cx="7.5" cy="12" r="1" fill="currentColor"/><circle cx="10" cy="7.5" r="1" fill="currentColor"/><circle cx="15" cy="7.5" r="1" fill="currentColor"/></svg><span data-ru="Фон">Background</span></button></div>
+        <div class="tools">
+          <div class="count"><span data-ru="Плиток">Tiles</span><button id="less" aria-label="Remove the selected tile" data-ru-aria-label="Убрать выбранную плитку" title="Remove the selected tile" data-ru-title="Убрать выбранную плитку">−</button><b id="count">4</b><button id="more" aria-label="Add a tile" data-ru-aria-label="Добавить плитку" title="Add a tile" data-ru-title="Добавить плитку">+</button></div>
+          <p class="hint" data-ru="Картинку, видеофайл или ролик с YouTube можно перетащить прямо на плитку. Ссылку можно и вставить: Ctrl+V">Drag a picture, a video file or a YouTube video right onto a tile. You can also paste a link: Ctrl+V</p>
+          <p class="hint" id="note" role="status" hidden></p>
+        </div>
+      </div>
+      <div>
+        <p class="hint" style="margin-bottom:10px" data-ru="Плитку двигай мышкой, размер меняй за зелёные углы. Что показывать, выбери здесь">Drag a tile to move it, pull its green corners to resize it. Choose here what it shows</p>
+        <div class="kinds" id="kinds"></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="two">
+    <section>
+      <h2 data-ru="Погода">Weather</h2>
+      <p class="hint" id="cityNow"></p>
+      <form class="row" id="cityForm">
+        <input id="city" maxlength="60" placeholder="City" data-ru-placeholder="Город" aria-label="City for the weather" data-ru-aria-label="Город для погоды">
+        <button data-ru="Сохранить">Save</button>
+      </form>
+    </section>
+    <section>
+      <h2 data-ru="Связь">Connection</h2>
+      <p class="hint" id="linkInfo"></p>
+      <div class="row"><button id="pair" data-ru="Подключить телефон по Wi-Fi">Pair a phone over Wi-Fi</button></div>
+      <p id="code" class="hint" role="status" hidden></p>
+    </section>
+  </div>
+
+  <section>
+    <details id="logBox"><summary data-ru="Журнал">Log</summary><pre id="log"></pre></details>
+  </section>
+</main>
+
+<div id="pop" class="pop" popover role="dialog" aria-labelledby="popTitle">
+  <b id="popTitle"></b>
+  <div class="colors" id="popColors"></div>
+  <div class="row"><button id="pick" data-ru="Выбрать картинку">Choose a picture</button><button id="noImage" data-ru="Убрать">Remove</button></div>
+  <button id="allSame" data-ru="Сделать так все плитки">Apply to all tiles</button>
+  <div class="field" id="density"><label class="hint" for="solid" id="solidText"></label>
+    <input type="range" id="solid" min="0" max="80" step="5" value="0"></div>
+  <button id="addButton" class="main" data-ru="Добавить кнопку">Add a button</button>
+  <input type="file" id="file" accept="image/*" hidden>
+</div>
+
+<div id="picker" class="pop" popover role="dialog" aria-label="New button" data-ru-aria-label="Новая кнопка">
+  <b data-ru="Новая кнопка">New button</b>
+  <input id="find" placeholder="Find a program" data-ru-placeholder="Найти программу" aria-label="Find a program" data-ru-aria-label="Найти программу">
+  <div id="apps"></div>
+  <form id="typed"><input id="typedText" placeholder="Or a website, or a path to a file" data-ru-placeholder="Или сайт, или путь к файлу" aria-label="Website address or path to a file" data-ru-aria-label="Адрес сайта или путь к файлу"><button data-ru="Добавить">Add</button></form>
+  <p class="bad" id="pickerNote" role="status" hidden></p>
+</div>
+
+<div id="btnPop" class="pop" popover role="dialog" aria-label="Button" data-ru-aria-label="Кнопка">
+  <b data-ru="Кнопка">Button</b>
+  <input id="btnName" maxlength="40" aria-label="Name of the button" data-ru-aria-label="Название кнопки">
+  <div class="row"><button id="btnPick" data-ru="Своя картинка">Own picture</button><button id="btnIcon" data-ru="Вернуть иконку">Restore the icon</button></div>
+  <div class="row"><button id="btnRun" data-ru="Проверить">Test</button><button id="btnLeft" aria-label="Move earlier" data-ru-aria-label="Передвинуть раньше" title="Move earlier" data-ru-title="Передвинуть раньше">←</button><button id="btnRight" aria-label="Move later" data-ru-aria-label="Передвинуть дальше" title="Move later" data-ru-title="Передвинуть дальше">→</button><button id="btnDel" data-ru="Удалить">Delete</button></div>
+  <p class="hint" data-ru="Картинку можно и перетащить прямо на кнопку">You can also drag a picture right onto a button</p>
+</div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const RU = document.documentElement.lang === 'ru';         // the agent puts its language here
+const T = (ru, en) => RU ? ru : en;
+if (RU) for (const el of document.querySelectorAll('*')) for (const {name, value} of [...el.attributes]) {
+  if (name === 'data-ru') el.textContent = value;
+  else if (name.startsWith('data-ru-')) el.setAttribute(name.slice(8), value);
+}
+const NAMES = {auto: T('Умный FPS', 'Smart FPS'), fps: 'FPS', cpu: T('Процессор', 'CPU'), gpu: T('Видеокарта', 'GPU'), mem: T('Память', 'Memory'), clock: T('Часы и дата', 'Clock and date'),
+  weather: T('Погода', 'Weather'), net: T('Сеть', 'Network'), timer: T('Таймер', 'Timer'), fans: T('Вентиляторы', 'Fans'), phone: T('Телефон', 'Phone'), buttons: T('Кнопки', 'Buttons')};
+const DEFAULT = 'auto.0.0.4.6.-,cpu.4.0.4.4.-,gpu.8.0.4.4.-,mem.4.4.8.2.-';
+const COLS = 12, ROWS = 6, MIN_W = 3, MIN_H = 2, MAX = 8;
+const COLORS = {'-': T('Обычный', 'Default'), '3b82f6': T('Синий', 'Blue'), '06b6d4': T('Бирюзовый', 'Teal'), '10b981': T('Зелёный', 'Green'), 'eab308': T('Жёлтый', 'Yellow'),
+  'f97316': T('Оранжевый', 'Orange'), 'ef4444': T('Красный', 'Red'), 'ec4899': T('Розовый', 'Pink'), '8b5cf6': T('Фиолетовый', 'Purple'), '94a3b8': T('Серый', 'Grey')};
+const parse = s => s.split(',').map(p => { const [kind, x, y, w, h, color, pic, solid] = p.split('.'); return {kind, x: +x, y: +y, w: +w, h: +h, color, pic: +pic || 0, solid: +solid || 0}; });
+const pack = t => t.map(a => [a.kind, a.x, a.y, a.w, a.h, a.color, a.pic, a.solid].join('.')).join(',');
+const copy = t => t.map(a => ({...a}));
+const solidOf = t => t.solid || look.solid;                 // 0 = as set for all tiles
+let tiles = parse(DEFAULT), look = {bg: '-', solid: 100, image: 0};
+let selected = 0, state = null, sentAt = 0, stopped = null, drag = null, sliding = false;
+
+// ---------- geometry of the 12 x 6 grid ----------
+const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const inside = a => a.x >= 0 && a.y >= 0 && a.x + a.w <= COLS && a.y + a.h <= ROWS && a.w >= MIN_W && a.h >= MIN_H;
+const free = (list, a, i) => list.every((b, j) => j === i || !hit(a, b));
+
+// tile i takes the rectangle r; neighbours in the way shrink, neighbours that touched the moved edge follow it. null = no room
+function resize(start, i, r) {
+  if (!inside(r)) return null;
+  const out = copy(start), old = start[i];
+  Object.assign(out[i], r);
+  for (let j = 0; j < out.length; j++) {
+    const b = out[j];
+    if (j === i || !hit(b, r)) continue;
+    const cuts = [{...b, w: r.x - b.x}, {...b, x: r.x + r.w, w: b.x + b.w - r.x - r.w}, {...b, h: r.y - b.y}, {...b, y: r.y + r.h, h: b.y + b.h - r.y - r.h}]
+      .filter(inside).sort((p, q) => q.w * q.h - p.w * p.h);
+    if (!cuts.length) return null;
+    out[j] = cuts[0];
+  }
+  for (let j = 0; j < out.length; j++) {
+    if (j === i) continue;
+    const b = out[j], inY = b.y >= old.y && b.y + b.h <= old.y + old.h, inX = b.x >= old.x && b.x + b.w <= old.x + old.w, n = {...b};
+    if (inY && b.x === old.x + old.w && r.x + r.w < b.x) { n.w += b.x - r.x - r.w; n.x = r.x + r.w; }
+    else if (inY && b.x + b.w === old.x && r.x > old.x) n.w = r.x - b.x;
+    else if (inX && b.y === old.y + old.h && r.y + r.h < b.y) { n.h += b.y - r.y - r.h; n.y = r.y + r.h; }
+    else if (inX && b.y + b.h === old.y && r.y > old.y) n.h = r.y - b.y;
+    if (free(out, n, j)) out[j] = n;
+  }
+  return out;
+}
+
+// to a free place, or a swap with the tile under the pointer
+function move(start, i, r, cx, cy) {
+  if (inside(r) && free(start, r, i)) { const out = copy(start); out[i] = r; return out; }
+  const j = start.findIndex((b, k) => k !== i && cx >= b.x && cx < b.x + b.w && cy >= b.y && cy < b.y + b.h);
+  if (j < 0) return null;
+  const out = copy(start), a = start[i], b = start[j];
+  Object.assign(out[i], {x: b.x, y: b.y, w: b.w, h: b.h});
+  Object.assign(out[j], {x: a.x, y: a.y, w: a.w, h: a.h});
+  return out;
+}
+
+function add() {
+  const kind = Object.keys(NAMES).find(k => available(k) && !tiles.some(t => t.kind === k));
+  if (tiles.length >= MAX || !kind) return null;
+  let best = null;
+  for (let x = 0; x < COLS; x++) for (let y = 0; y < ROWS; y++) for (let w = MIN_W; x + w <= COLS; w++) for (let h = MIN_H; y + h <= ROWS; h++) {
+    const a = {kind, color: '-', pic: 0, solid: 0, x, y, w, h};
+    if ((!best || w * h > best.w * best.h) && free(tiles, a, -1)) best = a;
+  }
+  if (best) return [...copy(tiles), best];
+  // no free place: split the selected tile, or the largest one that can be split
+  const can = t => t.w >= 2 * MIN_W || t.h >= 2 * MIN_H;
+  const t = can(tiles[selected]) ? tiles[selected] : tiles.filter(can).sort((a, b) => b.w * b.h - a.w * a.h)[0];
+  if (!t) return null;
+  const out = copy(tiles), a = out[tiles.indexOf(t)], n = {...a, kind, color: '-', pic: 0, solid: 0};
+  const byWidth = a.w >= 2 * MIN_W && (a.w > a.h || a.h < 2 * MIN_H);
+  if (byWidth) { a.w = Math.ceil(a.w / 2); n.x = a.x + a.w; n.w -= a.w; } else { a.h = Math.ceil(a.h / 2); n.y = a.y + a.h; n.h -= a.h; }
+  return [...out, n];
+}
+
+function remove(i) {
+  const g = tiles[i], out = copy(tiles).filter((_, j) => j !== i);
+  const inY = b => b.y >= g.y && b.y + b.h <= g.y + g.h, inX = b => b.x >= g.x && b.x + b.w <= g.x + g.w;
+  // the neighbours of one side fill the hole when together they are exactly as long as that side
+  const sides = [
+    [b => b.x + b.w === g.x && inY(b), 'h', b => { b.w += g.w; }], [b => b.x === g.x + g.w && inY(b), 'h', b => { b.x = g.x; b.w += g.w; }],
+    [b => b.y + b.h === g.y && inX(b), 'w', b => { b.h += g.h; }], [b => b.y === g.y + g.h && inX(b), 'w', b => { b.y = g.y; b.h += g.h; }]];
+  for (const [near, len, grow] of sides) {
+    const list = out.filter(near);
+    if (list.reduce((s, b) => s + b[len], 0) === g[len]) { list.forEach(grow); break; }
+  }
+  return out;
+}
+
+// ---------- editor ----------
+const slots = Array.from({length: MAX}, (_, i) => {
+  const b = document.createElement('div');
+  b.className = 'slot';
+  b.tabIndex = 0;
+  b.setAttribute('role', 'button');
+  b.innerHTML = `<div class="face"><div class="pic"></div><span class="name"></span><span class="val"></span><div class="btns"></div><div class="vid" hidden><i>▶</i><span></span><button>${T('Убрать видео', 'Remove video')}</button></div></div>` + ['nw', 'ne', 'sw', 'se'].map(c => `<i class="handle ${c}" data-c="${c}"></i>`).join('')
+    + `<button class="paint" title="${T('Цвет или картинка плитки', 'Color or picture of the tile')}" aria-label="${T('Цвет или картинка плитки', 'Color or picture of the tile')}">${$('bgBtn').querySelector('svg').outerHTML}</button>`;
+  const paint = b.querySelector('.paint');
+  paint.onpointerdown = e => e.stopPropagation();
+  paint.onclick = () => { selected = i; draw(); openPop('tile', paint); };
+  paint.onkeydown = e => e.stopPropagation();
+  const noVideo = b.querySelector('.vid button');
+  noVideo.onpointerdown = noVideo.onkeydown = e => e.stopPropagation();
+  noVideo.onclick = () => videoPost('/ui/video', {op: 'stop'});
+  b.oncontextmenu = e => { e.preventDefault(); e.stopPropagation(); selected = i; draw(); openPop('tile', paint); };
+  b.onpointerdown = e => {
+    if (e.button) return;
+    selected = i;
+    b.setPointerCapture(e.pointerId);
+    drag = {i, corner: e.target.dataset.c || '', px: e.clientX, py: e.clientY, start: copy(tiles), hit: e.target.closest('.lb'), moved: false};
+    draw();
+  };
+  b.onpointermove = e => {
+    if (!drag || drag.i !== i) return;
+    const box = $('grid').getBoundingClientRect(), cw = box.width / COLS, ch = box.height / ROWS, a = drag.start[i];
+    const dx = Math.round((e.clientX - drag.px) / cw), dy = Math.round((e.clientY - drag.py) / ch), r = {...a}, c = drag.corner;
+    let next;
+    if (Math.hypot(e.clientX - drag.px, e.clientY - drag.py) > 5) drag.moved = true;
+    if (c) {
+      const right = a.x + a.w, bottom = a.y + a.h;
+      if (c[1] === 'e') r.w = Math.min(COLS - a.x, Math.max(MIN_W, a.w + dx)); else { r.x = Math.max(0, Math.min(right - MIN_W, a.x + dx)); r.w = right - r.x; }
+      if (c[0] === 's') r.h = Math.min(ROWS - a.y, Math.max(MIN_H, a.h + dy)); else { r.y = Math.max(0, Math.min(bottom - MIN_H, a.y + dy)); r.h = bottom - r.y; }
+      next = resize(drag.start, i, r);
+    } else {
+      r.x = Math.max(0, Math.min(COLS - a.w, a.x + dx));
+      r.y = Math.max(0, Math.min(ROWS - a.h, a.y + dy));
+      next = move(drag.start, i, r, (e.clientX - box.left) / cw, (e.clientY - box.top) / ch);
+    }
+    if (next) { tiles = next; draw(); }
+  };
+  b.onpointerup = () => {
+    if (!drag) return;
+    const changed = pack(drag.start) !== pack(tiles), {hit, moved} = drag;
+    drag = null;
+    if (changed) sendTiles(); else draw();
+    if (hit && !moved) setTimeout(() => openButton(hit));      // later: this very click would close the menu again
+  };
+  b.onpointercancel = () => { if (drag) { tiles = drag.start; drag = null; draw(); } };
+  b.onfocus = () => { if (!drag) { selected = i; draw(); } };
+  // arrows move the tile, Shift + arrows change its size
+  b.onkeydown = e => {
+    const d = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}[e.key];
+    if (e.key === 'Delete') $('less').click();
+    if (e.key === 'Enter') openPop('tile', paint);
+    if (!d) return;
+    e.preventDefault();
+    const a = tiles[i], r = e.shiftKey ? {...a, w: a.w + d[0], h: a.h + d[1]} : {...a, x: a.x + d[0], y: a.y + d[1]};
+    const next = e.shiftKey ? resize(tiles, i, r) : move(tiles, i, r, d[0] > 0 ? a.x + a.w : d[0] < 0 ? a.x - 1 : a.x, d[1] > 0 ? a.y + a.h : d[1] < 0 ? a.y - 1 : a.y);
+    if (next) { tiles = next; sendTiles(); }
+  };
+  b.ondragover = e => { e.preventDefault(); e.stopPropagation(); fileDrag(e); $('device').classList.remove('over'); b.classList.add('over'); overButton(hasFile(e) ? e.target.closest('.lb[data-b]') : null); };
+  b.ondragleave = () => { b.classList.remove('over'); overButton(null); };
+  b.ondrop = e => {
+    e.preventDefault();
+    e.stopPropagation();
+    b.classList.remove('over');
+    overButton(null);
+    const link = videoLink(e.dataTransfer), film = videoFile(e.dataTransfer.files);
+    if (link || film) { selected = i; draw(); return link ? playLink(link, tiles[i].kind) : playFile(film, tiles[i].kind); }
+    const lb = e.target.closest('.lb[data-b]');
+    if (hasFile(e) && lb) return buttonPicture(e.dataTransfer.files, lb.dataset.b);
+    if (hasFile(e)) { selected = i; return usePicture(e.dataTransfer.files, tiles[i].kind); }
+    const kind = e.dataTransfer.getData('text/plain');
+    if (NAMES[kind]) { selected = i; put(i, kind); }
+  };
+  $('grid').append(b);
+  return b;
+});
+
+// some tiles need hardware that not every PC has
+const available = kind => kind !== 'fans' || !state || !!state.stats.pc && state.stats.pc.fan1 >= 0 || tiles.some(t => t.kind === 'fans');
+
+const kindButtons = Object.keys(NAMES).map(kind => {
+  const b = document.createElement('button');
+  b.draggable = true;
+  b.textContent = NAMES[kind];
+  b.onclick = () => put(selected, kind);
+  b.ondragstart = e => { e.dataTransfer.setData('text/plain', kind); e.dataTransfer.effectAllowed = 'move'; };
+  $('kinds').append(b);
+  return [kind, b];
+});
+
+// a kind that another tile shows swaps with this one, like on the phone
+function put(i, kind) {
+  if (tiles[i].kind === kind) return;
+  const other = tiles.find(t => t.kind === kind);
+  if (other) other.kind = tiles[i].kind;
+  tiles[i].kind = kind;
+  sendTiles();
+  if (kind === 'buttons' && !buttons().length) openPicker(slots[i]);           // an empty tile is no use: offer the list at once
+}
+
+function sendTiles() { send({layout: pack(tiles)}); }
+
+function send(what) {
+  sentAt = Date.now();
+  draw();
+  post('/ui/phone', what).then(() => { sentAt = Date.now(); refresh(); }).catch(() => {});
+}
+
+$('more').onclick = () => { const next = add(); if (next) { tiles = next; selected = tiles.length - 1; sendTiles(); } };
+$('less').onclick = () => { if (tiles.length > 1) { tiles = remove(selected); selected = Math.min(selected, tiles.length - 1); sendTiles(); } };
+
+// a row of colours plus "any colour"; returns a function that marks the current one
+function colorRow(box, set) {
+  const list = Object.entries(COLORS).map(([c, name]) => {
+    const b = document.createElement('button');
+    b.className = 'swatch';
+    b.title = name;
+    b.setAttribute('aria-label', name);
+    b.style.background = c === '-' ? '#181d29' : '#' + c;
+    b.onclick = () => set(c);
+    box.append(b);
+    return [c, b];
+  });
+  const any = document.createElement('input');
+  any.type = 'color';
+  any.title = T('Свой цвет', 'Custom color');
+  any.setAttribute('aria-label', T('Свой цвет', 'Custom color'));
+  any.onchange = () => set(any.value.slice(1).toLowerCase());
+  box.append(any);
+  return c => {
+    for (const [k, b] of list) b.setAttribute('aria-pressed', k === c);
+    if (document.activeElement !== any) any.value = c === '-' || !c ? '#181d29' : '#' + c;
+  };
+}
+
+// ---------- colour and picture: one small menu, opened on a tile or on the background ----------
+let popFor = 'tile', popClosed = {at: 0, anchor: null}, popAnchor = null;
+const markColor = colorRow($('popColors'), c => {          // a colour takes the place of the picture
+  if (popFor === 'tile') { Object.assign(tiles[selected], {color: c, pic: 0}); sendTiles(); }
+  else { look.bg = c; look.image = 0; send({bg: c, image: 0}); }
+});
+
+function openPop(what, anchor) {
+  if (popClosed.anchor === anchor && Date.now() - popClosed.at < 300) return;       // this very click has just closed it
+  popFor = what;
+  popAnchor = anchor;
+  note('');
+  draw();
+  place($('pop'), anchor);
+}
+
+// shows a popover under its anchor, or above when there is no room
+function place(pop, anchor) {
+  if (!pop.matches(':popover-open')) pop.showPopover();
+  const a = anchor.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  const below = a.bottom + 8 + h <= innerHeight - 8;
+  pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, a.left + a.width / 2 - w / 2)) + 'px';
+  pop.style.top = Math.max(8, below ? a.bottom + 8 : a.top - 8 - h) + 'px';
+}
+function closePop() { for (const p of document.querySelectorAll('.pop:popover-open')) p.hidePopover(); }
+$('pop').addEventListener('beforetoggle', e => { if (e.newState === 'closed') popClosed = {at: Date.now(), anchor: popAnchor}; });
+addEventListener('resize', closePop);
+addEventListener('scroll', e => { if (e.target === document) closePop(); }, true);
+
+const isBackground = e => [$('device'), $('grid'), $('strip')].includes(e.target);
+$('bgBtn').onclick = () => openPop('bg', $('bgBtn'));
+$('device').onclick = e => { if (isBackground(e)) openPop('bg', $('bgBtn')); };
+$('device').oncontextmenu = e => { if (isBackground(e)) { e.preventDefault(); openPop('bg', $('bgBtn')); } };
+
+$('allSame').onclick = () => { const {color, pic, solid} = tiles[selected]; tiles.forEach(t => Object.assign(t, {color, pic, solid})); sendTiles(); };
+$('noImage').onclick = () => {
+  if (popFor === 'tile') { tiles[selected].pic = 0; sendTiles(); }
+  else { look.image = 0; send({image: 0}); }
+};
+$('solid').oninput = () => {                               // the slider shows transparency, the phone wants the opposite
+  const v = 100 - $('solid').value;
+  if (popFor === 'tile') tiles[selected].solid = v;
+  else { look.solid = v; tiles.forEach(t => { t.solid = 0; }); }     // the common slider really means all of them
+  sliding = true;
+  draw();
+};
+$('solid').onchange = () => { sliding = false; popFor === 'tile' ? sendTiles() : send({solid: look.solid, layout: pack(tiles)}); };
+
+function note(t) { setText($('note'), t); $('note').hidden = !t; }
+
+$('pick').onclick = () => $('file').click();
+$('file').onchange = () => {
+  const files = [...$('file').files];
+  $('file').value = '';
+  if (!files.length) return;
+  if (popFor === 'button') buttonPicture(files, current);
+  else usePicture(files, popFor === 'tile' ? tiles[selected].kind : 'bg');
+};
+
+// Scales the picture here, so the phone gets no more pixels than it can show. {blob, clear}: clear = a logo with a transparent corner; or null
+async function scaled(files, W, H, logos) {
+  closePop();
+  note('');
+  const f = [...files].find(x => x.type.startsWith('image/')) || files[0];
+  try {
+    if (!f) throw new Error('no file');
+    const img = await createImageBitmap(f), k = Math.min(1, Math.max(W / img.width, H / img.height)), c = document.createElement('canvas');
+    const w = Math.round(img.width * k), h = Math.round(img.height * k);
+    c.width = Math.min(4096, w);                            // very long pictures lose their ends: textures have a size limit
+    c.height = Math.min(4096, h);
+    const g = c.getContext('2d');
+    g.drawImage(img, (c.width - w) / 2, (c.height - h) / 2, w, h);
+    const clear = !!logos && g.getImageData(0, 0, 1, 1).data[3] < 128;
+    if (!clear) { g.globalCompositeOperation = 'destination-over'; g.fillStyle = '#0f131b'; g.fillRect(0, 0, c.width, c.height); }
+    const blob = await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('empty')), clear ? 'image/png' : 'image/jpeg', 0.88));
+    return {blob, clear};
+  } catch (e) {
+    note(T('Эту картинку открыть не получилось. Подойдут JPG, PNG или WebP', 'Could not open this picture. Use JPG, PNG or WebP'));
+    return null;
+  }
+}
+
+async function upload(blob) {
+  const r = await fetch('/ui/picture', {method: 'POST', headers: {'X-Panel': '1', 'Content-Type': blob.type}, body: blob});
+  if (!r.ok) throw new Error(r.status);
+  return (await r.json()).id;
+}
+
+// where: kind of the tile, or 'bg'
+async function usePicture(files, where) {
+  const p = await scaled(files, ...(where === 'bg' ? [2400, 1080] : [1400, 1000]));
+  if (!p) return;
+  try {
+    const id = await upload(p.blob);
+    if (where === 'bg') { look.image = id; return send({image: id}); }
+    const t = tiles.find(a => a.kind === where);
+    if (t) { t.pic = id; sendTiles(); }
+  } catch (e) {
+    note(T('Агент не сохранил картинку. Попробуй ещё раз', 'The agent did not save the picture. Try again'));
+  }
+}
+
+// ---------- launch buttons ----------
+const MAX_BUTTONS = 12;
+const buttons = () => state && state.buttons || [];
+let current = null;                                         // id of the button in the small menu
+
+async function buttonOp(what) {
+  try {
+    const j = await (await fetch('/ui/button', {method: 'POST', headers: {'X-Panel': '1', 'Content-Type': 'application/json'}, body: JSON.stringify(what)})).json();
+    if (state && j.buttons) state.buttons = j.buttons;
+    draw();
+    return j.error || (j.ok ? '' : T('Не получилось', 'It did not work'));
+  } catch (e) {
+    return T('Агент не отвечает', 'The agent does not answer');
+  }
+}
+
+// the buttons inside a tile, laid out like on the phone; the last cell adds a new one
+function drawButtons(box, tile) {
+  const list = buttons(), cells = list.length + (list.length < MAX_BUTTONS ? 1 : 0);
+  const grid = $('grid').getBoundingClientRect(), W = grid.width * tile.w / COLS - 22, H = grid.height * tile.h / ROWS - 40;
+  let cols = 1, best = 0;
+  for (let k = 1; k <= cells; k++) {
+    const score = Math.min(W / k, H / Math.ceil(cells / k) * 1.15);
+    if (score > best) { best = score; cols = k; }
+  }
+  const key = JSON.stringify([list, cols]);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+  box.style.gridAutoRows = 'minmax(0, 1fr)';
+  box.replaceChildren(...list.map(b => {
+    const el = document.createElement('div'), name = document.createElement('span');
+    el.className = b.full ? 'lb full' : 'lb';
+    el.dataset.b = b.id;
+    el.title = b.name;
+    name.textContent = b.name;
+    if (b.full) el.style.backgroundImage = `url(/ui/picture/${b.pic})`;
+    else if (b.pic) { const im = new Image(); im.src = '/ui/picture/' + b.pic; im.alt = ''; im.draggable = false; el.append(im); }
+    else { const l = document.createElement('i'); l.textContent = b.name.slice(0, 1).toUpperCase(); el.append(l); }
+    el.append(name);
+    return el;
+  }));
+  if (cells > list.length) {
+    const el = document.createElement('div');
+    el.className = 'lb add';
+    el.title = T('Добавить кнопку', 'Add a button');
+    el.innerHTML = '<i>+</i>';
+    box.append(el);
+  }
+}
+
+function overButton(el) {
+  for (const x of document.querySelectorAll('.lb.over')) if (x !== el) x.classList.remove('over');
+  if (el) el.classList.add('over');
+}
+
+function openButton(el) {
+  if (!el.dataset.b) return openPicker(el);
+  const b = buttons().find(x => x.id === el.dataset.b);
+  if (!b) return;
+  current = b.id;
+  $('btnName').value = b.name;
+  $('btnIcon').hidden = !b.full && !b.own;
+  place($('btnPop'), el);
+}
+const near = () => document.querySelector(`.lb[data-b="${current}"]`);
+$('btnName').onchange = () => buttonOp({op: 'edit', id: current, name: $('btnName').value});
+$('btnName').onkeydown = e => { if (e.key === 'Enter') { $('btnName').blur(); closePop(); } };
+$('btnLeft').onclick = () => buttonOp({op: 'move', id: current, by: -1}).then(() => near() && place($('btnPop'), near()));
+$('btnRight').onclick = () => buttonOp({op: 'move', id: current, by: 1}).then(() => near() && place($('btnPop'), near()));
+$('btnRun').onclick = () => buttonOp({op: 'run', id: current}).then(err => { if (err) note(err); });
+$('btnDel').onclick = () => { closePop(); buttonOp({op: 'del', id: current}); };
+$('btnIcon').onclick = () => { closePop(); buttonOp({op: 'edit', id: current, pic: 0}); };
+$('btnPick').onclick = () => { popFor = 'button'; $('file').click(); };
+
+async function buttonPicture(files, id) {
+  const p = await scaled(files, 500, 500, true);
+  if (!p) return;
+  try {
+    const err = await buttonOp({op: 'edit', id, pic: await upload(p.blob), full: !p.clear});
+    if (err) note(err);
+  } catch (e) {
+    note(T('Агент не сохранил картинку. Попробуй ещё раз', 'The agent did not save the picture. Try again'));
+  }
+}
+
+// ---------- video over a tile ----------
+const YOUTUBE = /^\s*(https?:\/\/)?((www|m|music)\.)?(youtube\.com|youtube-nocookie\.com|youtu\.be)\/\S+/i;
+const videoNow = () => state && state.video && state.video.now;
+let problemSeen = null, copying = null;
+
+// the link inside a drag or a paste; a preview dragged from YouTube also carries its picture as a file, the link wins
+function videoLink(data) {
+  for (const type of ['text/uri-list', 'text/plain']) {
+    const t = data.getData(type).split('\n').find(x => YOUTUBE.test(x));
+    if (t) return t.trim();
+  }
+  return null;
+}
+const videoFile = files => [...files].find(f => f.type.startsWith('video/') || /\.(mp4|m4v|mov|webm|mkv|3gp|avi|wmv|flv|ts|mpe?g)$/i.test(f.name));
+
+function videoAnswer(j) {
+  if (state && j.video) state.video = j.video;
+  note(j.error || '');
+  draw();
+}
+async function videoPost(url, body) {
+  try {
+    videoAnswer(await (await fetch(url, {method: 'POST', headers: {'X-Panel': '1', 'Content-Type': 'application/json'}, body: JSON.stringify(body)})).json());
+  } catch (e) {
+    note(T('Агент не отвечает', 'The agent does not answer'));
+  }
+}
+function playLink(link, kind) {
+  closePop();
+  note(T('Отправляю видео на телефон…', 'Sending the video to the phone…'));
+  videoPost('/ui/video', {op: 'play', link, kind});
+}
+function playFile(file, kind) {                              // XMLHttpRequest, because fetch does not report how much is sent
+  closePop();
+  if (copying) copying.abort();
+  const x = copying = new XMLHttpRequest();
+  x.open('POST', '/ui/video-file');
+  x.setRequestHeader('X-Panel', '1');
+  x.setRequestHeader('X-Kind', kind);
+  x.setRequestHeader('X-Name', encodeURIComponent(file.name));
+  x.upload.onprogress = e => note(T('Готовлю видео: ', 'Preparing the video: ') + Math.round(e.loaded / Math.max(1, e.total) * 100) + '%');
+  x.onload = () => { copying = null; try { videoAnswer(JSON.parse(x.responseText)); } catch (e) { note(T('Агент не принял видео', 'The agent did not accept the video')); } };
+  x.onerror = () => { copying = null; note(T('Не получилось передать видео. Подойдут MP4, WebM и MKV до 4 ГБ', 'Could not send the video. Use MP4, WebM or MKV up to 4 GB')); };
+  note(T('Готовлю видео…', 'Preparing the video…'));
+  x.send(file);
+}
+
+// the tile a video covers: its own one, or the largest when that one has left the layout; the same rule as on the phone
+function videoTile() {
+  const v = videoNow();
+  if (!v) return null;
+  return tiles.find(t => t.kind === v.kind) || tiles.reduce((a, t) => t.w * t.h > a.w * a.h ? t : a);
+}
+function drawVideo(box, on) {
+  box.hidden = !on;
+  if (!on) return;
+  const v = videoNow();
+  paintOn(box, v.yt ? `linear-gradient(#0008, #0008), #0b0e14 url(https://i.ytimg.com/vi/${v.yt}/mqdefault.jpg) center / cover` : '#0b0e14');
+  setText(box.children[1], v.state === 'play' ? v.title : T('Включаю: ', 'Starting: ') + v.title);
+}
+
+addEventListener('paste', e => {
+  if (e.target.closest && e.target.closest('input')) return;
+  const link = videoLink(e.clipboardData), film = videoFile(e.clipboardData.files);
+  if (link) playLink(link, tiles[selected].kind);
+  else if (film) playFile(film, tiles[selected].kind);
+  else if (/^\s*https?:/i.test(e.clipboardData.getData('text/plain'))) note(T('Пока понимаю только ссылки на ролики YouTube', 'Only links to YouTube videos work for now'));
+});
+
+// ---------- list of programs ----------
+let appList = [], appsShown = '';
+function openPicker(anchor) {
+  $('find').value = $('typedText').value = '';
+  pickerNote('');
+  place($('picker'), anchor);
+  $('find').focus();
+  loadApps();
+}
+function pickerNote(t) { setText($('pickerNote'), t); $('pickerNote').hidden = !t; }
+async function loadApps() {
+  try {
+    const j = await (await fetch('/ui/apps')).json();
+    appList = j.apps;
+    showApps(j.busy);
+    if (j.busy && $('picker').matches(':popover-open')) setTimeout(loadApps, 700);
+  } catch (e) {
+    pickerNote(T('Агент не отвечает', 'The agent does not answer'));
+  }
+}
+function showApps(busy) {
+  const q = $('find').value.trim().toLowerCase(), list = appList.filter(a => a.name.toLowerCase().includes(q)), key = q + '|' + busy + JSON.stringify(list);
+  if (key === appsShown && $('apps').childElementCount) return;
+  appsShown = key;
+  $('apps').replaceChildren(...list.map(a => {
+    const b = document.createElement('button'), im = new Image(), name = document.createElement('span');
+    im.loading = 'lazy';
+    im.alt = '';
+    if (a.icon) im.src = '/ui/icon/' + a.icon; else im.style.visibility = 'hidden';
+    name.textContent = a.name;
+    b.append(im, name);
+    b.onclick = () => addButton({target: a.target, name: a.name});
+    return b;
+  }));
+  if (!list.length) {
+    const p = document.createElement('p');
+    p.className = 'hint';
+    p.style.padding = '8px';
+    p.textContent = busy ? T('Ищу программы на компьютере…', 'Looking for programs on the PC…') : T('Ничего не нашлось', 'Nothing found');
+    $('apps').append(p);
+  }
+}
+$('find').oninput = () => showApps(false);
+$('find').onkeydown = e => { if (e.key === 'Enter' && $('find').value.trim()) $('apps').querySelector('button')?.click(); };
+$('typed').onsubmit = e => { e.preventDefault(); if ($('typedText').value.trim()) addButton({text: $('typedText').value}); };
+let adding = false;
+async function addButton(what) {
+  if (adding) return;
+  adding = true;
+  pickerNote('');
+  const err = await buttonOp({op: 'add', ...what});
+  adding = false;
+  if (err) pickerNote(err); else closePop();
+}
+$('addButton').onclick = () => { const a = popAnchor; closePop(); openPicker(a); };
+
+// ---------- dropping files and links ----------
+const hasFile = e => e.dataTransfer.types.includes('Files');
+const fromPage = e => !hasFile(e) && e.dataTransfer.types.includes('text/uri-list');
+let fileDragTimer;
+function fileDrag(e) {                                      // dragover repeats while the mouse is over the window; there is no reliable end event
+  if (!hasFile(e)) return;
+  document.body.classList.add('filedrag');
+  clearTimeout(fileDragTimer);
+  fileDragTimer = setTimeout(endFileDrag, 700);
+  stripText();
+}
+function endFileDrag() {
+  document.body.classList.remove('filedrag');
+  $('device').classList.remove('over');
+  stripText();
+}
+function stripText() {
+  setText($('strip'), document.body.classList.contains('filedrag') ? T('Отпусти здесь, чтобы поставить на фон', 'Drop here to use as the background') : T('Время, сеть, батарея и Fn', 'Time, network, battery and Fn'));
+}
+$('device').ondragover = e => {
+  fileDrag(e);
+  if (hasFile(e) || fromPage(e)) { e.preventDefault(); e.stopPropagation(); $('device').classList.add('over'); }
+};
+$('device').ondragleave = () => $('device').classList.remove('over');
+$('device').ondrop = e => {
+  if (videoLink(e.dataTransfer) || videoFile(e.dataTransfer.files)) { e.preventDefault(); note(T('Видео отпусти на одну из плиток, на фоне оно не играет', 'Drop the video onto a tile, it does not play in the background')); }
+  else if (hasFile(e)) { e.preventDefault(); usePicture(e.dataTransfer.files, 'bg'); }
+};
+// past the phone: do nothing, instead of opening the file in this window
+addEventListener('dragover', e => { fileDrag(e); if (hasFile(e)) { e.preventDefault(); if (!e.target.closest('#device')) e.dataTransfer.dropEffect = 'none'; } });
+addEventListener('drop', e => { endFileDrag(); if (hasFile(e) || fromPage(e)) e.preventDefault(); if (videoLink(e.dataTransfer)) { if (!e.target.closest('#device')) note(T('Отпусти видео на плитку', 'Drop the video onto a tile')); } else if (fromPage(e)) note(T('С сайтов понимаю только ролики YouTube. Картинку сначала сохрани на ноутбук, потом перетащи файл', 'From websites only YouTube videos work. Save a picture to the PC first, then drag the file')); }, true);
+stripText();
+
+// ---------- drawing ----------
+const num = (v, unit = '', digits = 0) => v == null ? '—' : v.toFixed(digits) + unit;
+const speed = v => v == null ? '—' : v >= 1048576 ? (v / 1048576).toFixed(1) + T(' МБ/с', ' MB/s') : (v / 1024).toFixed(0) + T(' КБ/с', ' KB/s');
+
+function value(kind) {
+  if (!state) return ['—', ''];
+  const s = state.stats, p = state.phone;
+  switch (kind) {
+    case 'auto': return ['FPS', T('без игры часы', 'clock without a game')];
+    case 'fps': return s.fps ? [s.fps.value, s.fps.app] : ['—', T('нет игры', 'no game')];
+    case 'cpu': return [num(s.cpu.temp, '°'), T('загрузка ', 'load ') + num(s.cpu.load, '%')];
+    case 'gpu': return [num(s.gpu.temp, '°'), T('загрузка ', 'load ') + num(s.gpu.load, '%')];
+    case 'mem': return [num(s.ram.used, T(' ГБ', ' GB'), 1), T('занято оперативки', 'RAM used')];
+    case 'clock': return [s.time, ''];
+    case 'weather': return ['☁', p.city || ''];
+    case 'net': return ['↓ ' + speed(s.net.down), '↑ ' + speed(s.net.up)];
+    case 'timer': return s.timer ? [Math.ceil(s.timer.left / 60) + T(' мин', ' min'), s.timer.do === 'sleep' ? T('до сна', 'to sleep') : T('до выключения', 'to shutdown')] : ['—', T('не запущен', 'not running')];
+    case 'fans': return s.pc && s.pc.fan1 >= 0 ? [s.pc.fan1 + ' / ' + s.pc.fan2, T('об/мин', 'RPM')] : ['—', ''];
+    case 'buttons': return ['', ''];
+    case 'phone': return p.known ? [num(p.battery, '%'), num(p.temp, '°')] : ['—', ''];
+  }
+}
+
+function setText(el, t) { if (el.textContent !== String(t)) el.textContent = t; }
+
+const mix = (a, b, k) => a.map((v, i) => Math.round(v + (b[i] - v) * k));
+const rgb = c => [0, 2, 4].map(i => parseInt(c.slice(i, i + 2), 16));
+// the same mixing as in the phone app
+function gradient(top, bottom, color, k1, k2, alpha = 1) {
+  const t = rgb(top), b = rgb(bottom), c = color === '-' ? null : rgb(color);
+  return `linear-gradient(rgba(${c ? mix(t, c, k1) : t},${alpha}), rgba(${c ? mix(b, c, k2) : b},${alpha}))`;
+}
+
+// sets a background only when it changed: setting it again would load the picture again
+function paintOn(el, bg) { if (el.dataset.bg !== bg) { el.dataset.bg = bg; el.style.background = bg; } }
+
+function draw() {
+  selected = Math.min(selected, tiles.length - 1);
+  const covered = videoTile();
+  slots.forEach((b, i) => {
+    const t = tiles[i];
+    b.hidden = !t;
+    if (!t) return;
+    b.style.left = t.x / COLS * 100 + '%';
+    b.style.top = t.y / ROWS * 100 + '%';
+    b.style.width = t.w / COLS * 100 + '%';
+    b.style.height = t.h / ROWS * 100 + '%';
+    const [pic, name, val, box, vid] = b.firstElementChild.children, [v, sub] = value(t.kind);
+    paintOn(pic, t.pic ? `linear-gradient(#0000006e, #0000006e), url(/ui/picture/${t.pic}) center / cover` : gradient('181d29', '0f131b', t.color, 0.42, 0.24));
+    pic.style.opacity = solidOf(t) / 100;
+    setText(name, NAMES[t.kind]);
+    val.hidden = t.kind === 'buttons';
+    box.hidden = !val.hidden;
+    if (val.hidden) drawButtons(box, t);
+    drawVideo(vid, t === covered);
+    b.setAttribute('aria-label', NAMES[t.kind] + (t === covered ? T(', сейчас видео', ', video now') : ''));
+    if (val.dataset.t !== v + '|' + sub) {
+      val.dataset.t = v + '|' + sub;
+      val.textContent = v;
+      if (sub) { const sm = document.createElement('small'); sm.textContent = sub; val.append(sm); }
+    }
+    b.classList.toggle('sel', i === selected);
+    b.classList.toggle('live', !!drag && drag.i === i);
+    b.setAttribute('aria-pressed', i === selected);
+  });
+  paintOn($('device'), look.image ? `url(/ui/picture/${look.image}) center / cover` : gradient('0d111a', '05070b', look.bg, 0.45, 0.22));
+  paintOn($('strip'), gradient('181d29', '0f131b', '-', 0, 0, look.solid / 100));
+  setText($('count'), tiles.length);
+  $('less').disabled = tiles.length < 2;
+  $('more').disabled = !add();
+  const tile = popFor === 'tile', now = tile ? tiles[selected] : {color: look.bg, pic: look.image};
+  setText($('popTitle'), tile ? T('Плитка «', 'Tile “') + NAMES[now.kind] + T('»', '”') : T('Фон экрана', 'Screen background'));
+  markColor(now.pic ? '' : now.color);
+  $('noImage').hidden = !now.pic;
+  $('addButton').hidden = !tile || now.kind !== 'buttons' || buttons().length >= MAX_BUTTONS;
+  $('allSame').hidden = !tile || tiles.length < 2;
+  const clear = 100 - (tile ? solidOf(now) : look.solid);
+  $('solid').value = clear;
+  setText($('solidText'), (tile ? T('Прозрачность плитки: ', 'Tile transparency: ') : T('Прозрачность всех плиток: ', 'Transparency of all tiles: ')) + clear + '%');
+  for (const [kind, b] of kindButtons) {
+    b.hidden = !available(kind);
+    b.classList.toggle('used', tiles.some(t => t.kind === kind));
+    b.classList.toggle('here', tiles[selected].kind === kind);
+  }
+}
+
+function mark(id, cls, text) {
+  $(id).className = cls;
+  setText($(id).lastElementChild, text);
+}
+
+function show() {
+  const s = state.stats, p = state.phone, st = s.status;
+  if (p.online) mark('sPhone', 'ok', T('на связи, ', 'connected, ') + (p.link === 'USB' ? T('по кабелю', 'by cable') : T('по Wi-Fi', 'over Wi-Fi')) + T(', заряд ', ', battery ') + num(p.battery, '%'));
+  else if (p.known) mark('sPhone', 'bad', T('пропал ', 'lost ') + (p.age < 90 ? p.age + T(' с', ' s') : Math.round(p.age / 60) + T(' мин', ' min')) + T(' назад', ' ago'));
+  else mark('sPhone', 'warn', T('ещё не подключался', 'not connected yet'));
+  const fresh = st.sensors_age != null && st.sensors_age < 10;
+  mark('sSensors', fresh ? (s.cpu.temp == null ? 'warn' : 'ok') : 'bad',
+    !fresh ? T('не отвечают', 'no answer') : s.cpu.temp == null ? T('нет температуры процессора', 'no CPU temperature') : T('работают', 'working'));
+  mark('sFps', st.fps === 'ok' ? 'ok' : st.fps === 'starting' ? 'warn' : 'bad',
+    st.fps === 'ok' ? (s.fps ? s.fps.value + T(' в ', ' in ') + s.fps.app : T('работает, кадров сейчас нет', 'working, no frames now')) : st.fps === 'starting' ? T('запускается', 'starting') : st.fps);
+  const hot = Math.max(s.cpu.temp || 0, s.gpu.temp || 0);
+  mark('sTemp', !hot ? '' : hot < 85 ? 'ok' : hot < 95 ? 'warn' : 'bad', T('процессор ', 'CPU ') + num(s.cpu.temp, '°') + T(', видеокарта ', ', GPU ') + num(s.gpu.temp, '°'));
+
+  // the phone is the source of truth, except while a change of ours is on its way
+  const q = p.pending || {}, waiting = q.id != null;
+  if (!drag && !sliding && Date.now() - sentAt > 1500) {
+    const layout = q.layout || p.layout;
+    if (layout) tiles = parse(layout);
+    look = {bg: q.bg || p.bg || '-', solid: q.solid || p.solid || 100, image: q.image != null ? q.image : p.image || 0};
+  }
+  setText($('sync'), waiting ? (p.online ? T('Отправляю на телефон…', 'Sending to the phone…') : T('Телефон не на связи. Всё применится, когда он подключится', 'The phone is not connected. Changes will apply when it connects'))
+    : p.online ? (p.land ? T('На телефоне сейчас так', 'This is how the phone looks now') : T('Телефон стоит вертикально: там плитки идут списком, размеры видны в горизонтальном положении', 'The phone is upright: tiles form a list there, their sizes show in landscape')) : p.known ? T('Телефон не на связи, здесь его последняя раскладка', 'The phone is not connected, this is its last layout') : T('Телефон ещё не подключался', 'The phone has not connected yet'));
+  const trouble = state.video && state.video.problem;
+  if (problemSeen === null) problemSeen = trouble ? trouble.id : 0;             // what went wrong before this window was opened is old news
+  else if (trouble && trouble.id !== problemSeen) { problemSeen = trouble.id; note(trouble.text); }
+  setText($('cityNow'), p.pending && p.pending.city ? T('Отправляю на телефон: ', 'Sending to the phone: ') + p.pending.city : p.city ? T('Сейчас: ', 'Now: ') + p.city : T('Город для плитки погоды и ночных часов', 'City for the weather tile and the night clock'));
+  setText($('linkInfo'), p.known ? T('Приложение на телефоне: версия ', 'Phone app version ') + p.app + '. ' + (state.wifi ? T('Работает и по кабелю, и по Wi-Fi в домашней сети.', 'Works by cable and over home Wi-Fi.') : T('Wi-Fi выключен, работает только кабель.', 'Wi-Fi is off, only the cable works.'))
+    : T('Поставь на телефон приложение PocketRig и подключи его по Wi-Fi или кабелем с включённой отладкой по USB. Приложение старше 0.3 работает, но здесь не видно.', 'Install the PocketRig app on the phone, then pair it over Wi-Fi or plug in a cable with USB debugging on. An app older than 0.3 works, but does not show up here.'));
+  draw();
+}
+
+// ---------- talking to the agent ----------
+function post(url, body) {
+  return fetch(url, {method: 'POST', headers: {'X-Panel': '1', 'Content-Type': 'application/json'}, body: JSON.stringify(body || {})})
+    .then(r => { $('refused').hidden = r.ok; return r; });
+}
+
+let fails = 0, stoppedAt = 0, pageVersion = null;
+// without the agent everything on the page is old: grey it out
+function setOff(off) {
+  if (off) closePop();
+  $('pause').disabled = $('restart').disabled = off;
+  for (const el of document.querySelectorAll('main > section:not(#gone), main > .two')) { el.inert = off; el.classList.toggle('off', off); }
+}
+function stop(what) {
+  stopped = what;
+  stoppedAt = Date.now();
+  fails = 0;
+  $('pause').disabled = $('restart').disabled = true;
+  post('/ui/' + what);
+}
+
+async function refresh() {
+  try {
+    const r = await fetch('/ui/state', {signal: AbortSignal.timeout(4000)});
+    if (!r.ok) throw new Error(r.status);
+    state = await r.json();
+    // the page was updated on disk while this window stayed open
+    if (pageVersion == null) pageVersion = state.page;
+    else if (state.page !== pageVersion && !drag) return location.reload();
+    // after a click on pause or restart the old agent still answers for a few seconds
+    if (stopped && !fails && Date.now() - stoppedAt < 15000) return show();
+    fails = 0;
+    stopped = null;
+    $('gone').hidden = true;
+    setOff(false);
+    show();
+  } catch (e) {
+    if (++fails < 2 && !stopped) return;
+    $('gone').hidden = false;
+    setOff(true);
+    setText($('goneTitle'), stopped === 'pause' ? T('Агент на паузе', 'The agent is paused') : stopped === 'restart' ? T('Агент перезапускается', 'The agent is restarting') : T('Агент не отвечает', 'The agent does not answer'));
+    setText($('goneText'), stopped === 'pause' ? T('Телефон показывает часы. Чтобы продолжить, нажми на серый значок возле часов Windows.', 'The phone shows the clock. To go on, click the grey icon next to the Windows clock.')
+      : stopped === 'restart' ? T('Обычно это занимает до 15 секунд.', 'This usually takes up to 15 seconds.') : T('Если он на паузе, нажми на серый значок возле часов Windows. Иначе подожди: окно подключится само.', 'If it is paused, click the grey icon next to the Windows clock. Otherwise wait: the window reconnects by itself.'));
+  }
+}
+
+$('pause').onclick = () => stop('pause');
+setText($('language'), T('English', 'Русский'));
+$('language').lang = T('en', 'ru');
+$('language').onclick = () => post('/ui/language', {language: T('en', 'ru')}).then(r => { if (r.ok) location.reload(); });
+$('pair').onclick = async () => {
+  const p = await (await fetch('/pair/new')).json(), code = document.createElement('b');
+  code.textContent = p.code.slice(0, 3) + ' ' + p.code.slice(3);
+  $('code').replaceChildren(T('Телефон должен быть в той же сети Wi-Fi. Открой на нём PocketRig, выбери «', 'The phone must be on the same Wi-Fi. Open PocketRig on it, pick “') + p.host + T('» и введи код ', '” and enter the code '), code,
+    T('. Код действует 10 минут.', '. The code is valid for 10 minutes.'));
+  $('code').hidden = false;
+};
+$('restart').onclick = () => stop('restart');
+$('reset').onclick = () => { tiles = parse(DEFAULT); sendTiles(); };
+$('cityForm').onsubmit = e => {
+  e.preventDefault();
+  const city = $('city').value.trim();
+  if (city) post('/ui/phone', {city}).then(() => { $('city').value = ''; refresh(); });
+};
+async function loadLog() {
+  if (!$('logBox').open) return;
+  const j = await (await fetch('/ui/log')).json(), el = $('log'), end = el.scrollTop + el.clientHeight >= el.scrollHeight - 5;
+  setText(el, j.lines.join('\n'));
+  if (end) el.scrollTop = el.scrollHeight;
+}
+$('logBox').ontoggle = () => loadLog().then(() => { $('log').scrollTop = 1e6; });
+
+draw();
+refresh();
+setInterval(() => { if (!document.hidden) { refresh(); loadLog().catch(() => {}); } }, 1000);
+document.onvisibilitychange = () => { if (!document.hidden) refresh(); };
+</script>
+</body>
+</html>

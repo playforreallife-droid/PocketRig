@@ -18,8 +18,16 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import unquote
 
-AGENT_VERSION = '0.2.1'
+import busy
+import buttons
+import clips
+import lang
+import panel
+from lang import t
+
+AGENT_VERSION = '0.3.0'
 HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = 28260
 BEACON_PORT = 28261         # UDP broadcast so the phone finds the laptop on Wi-Fi
@@ -1012,7 +1020,93 @@ class Handler(BaseHTTPRequestHandler):
     def local(self):
         return self.client_address[0] == '127.0.0.1'     # this PC itself, or the phone over USB (adb reverse)
 
+    def raw(self, body, ctype):
+        self.send_response(200)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Frame-Options', 'DENY')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def picture(self, number):
+        found = panel.picture_file(int(number)) if number.isascii() and number.isdigit() and len(number) <= 16 else None
+        if found:
+            with open(found[0], 'rb') as f:
+                return self.raw(f.read(), found[1])
+        return self.reply(404, {'error': 'no such picture'})
+
+    def panel_get(self):
+        if not panel.allowed(self, PORT):
+            return self.reply(403, {'error': 'only from this PC'})
+        path = self.path.split('?')[0]
+        if path == '/ui':
+            return self.raw(panel.page('panel.html').replace(b'<html lang="en">', b'<html lang="%s">' % t(b'ru', b'en'), 1), 'text/html; charset=utf-8')
+        if path == '/ui/icon.ico':
+            return self.raw(panel.page('panel.ico'), 'image/x-icon')
+        if path.startswith('/ui/picture/'):
+            return self.picture(path[12:])
+        if path == '/ui/apps':
+            return self.reply(200, buttons.list_apps())
+        if path.startswith('/ui/icon/'):
+            icon = buttons.icon_file(path[9:])
+            if icon and os.path.exists(icon):
+                with open(icon, 'rb') as f:
+                    return self.raw(f.read(), 'image/png')
+            return self.reply(404, {'error': 'no such icon'})
+        if path == '/ui/state':
+            return self.reply(200, {'stats': build_stats(), 'phone': panel.phone_info(), 'buttons': buttons.public(), 'video': clips.public(), 'uptime': int(time.time() - STARTED),
+                                    'wifi': not flags()[0], 'language': t('ru', 'en'), 'agent': AGENT_VERSION, 'page': os.path.getmtime(os.path.join(HERE, 'panel.html'))})
+        if path == '/ui/log':
+            return self.reply(200, {'lines': panel.log_tail(LOG)})
+        return self.reply(404, {'error': 'not found'})
+
+    def panel_post(self):
+        if not panel.allowed(self, PORT, post=True):
+            return self.reply(403, {'error': 'only from this PC'})
+        n = int(self.headers.get('Content-Length') or 0)
+        if self.path == '/ui/picture':
+            number = panel.save_picture(self.rfile.read(n)) if 0 < n <= panel.MAX_IMAGE else None
+            return self.reply(200 if number else 400, {'id': number})
+        if self.path == '/ui/video-file':       # as large as a film, so it is not read into memory
+            error = clips.play_file(self.headers.get('X-Kind'), unquote(self.headers.get('X-Name') or ''), self.rfile, n)
+            if error:
+                self.close_connection = True
+            return self.reply(200, {'ok': not error, 'error': error, 'video': clips.public()})
+        n = min(n, 2048)
+        try:
+            req = json.loads(self.rfile.read(n) or b'{}')
+        except ValueError:
+            return self.reply(400, {'error': 'bad json'})
+        if self.path == '/ui/phone':
+            ok = isinstance(req, dict) and panel.set_phone(req)
+            return self.reply(200 if ok else 400, {'ok': ok})
+        if self.path == '/ui/button':
+            if not isinstance(req, dict):
+                return self.reply(400, {'error': 'bad args'})
+            if req.get('op') == 'run':
+                return self.reply(200, {'ok': buttons.launch(req.get('id'), log), 'buttons': buttons.public()})
+            error = buttons.change(req)
+            return self.reply(200, {'ok': not error, 'error': error, 'buttons': buttons.public()})
+        if self.path == '/ui/video':
+            if not isinstance(req, dict):
+                return self.reply(400, {'error': 'bad args'})
+            error = clips.stop() if req.get('op') == 'stop' else clips.play_link(req.get('kind'), req.get('link'))
+            return self.reply(200, {'ok': not error, 'error': error, 'video': clips.public()})
+        if self.path == '/ui/language':
+            ok = isinstance(req, dict) and lang.choose(req.get('language'))
+            return self.reply(200 if ok else 400, {'ok': ok})
+        if self.path == '/ui/pause':
+            self.reply(200, {'ok': True})
+            return set_pause(True)
+        if self.path == '/ui/restart':
+            self.reply(200, {'ok': True})
+            return restart('restart from the window')
+        return self.reply(404, {'error': 'not found'})
+
     def do_POST(self):
+        if self.path.startswith('/ui/'):
+            return self.panel_post()
         if self.path.startswith('/pair'):
             n = min(int(self.headers.get('Content-Length') or 0), 256)
             try:
@@ -1034,6 +1128,12 @@ class Handler(BaseHTTPRequestHandler):
             a = req.get('a', '')
         except ValueError:
             return self.reply(400, {'error': 'bad json'})
+        if a == 'launch':
+            ok = buttons.launch(req.get('id'), log)
+            return self.reply(200 if ok else 400, {'ok': ok})
+        if a == 'close':
+            ok = busy.close(req.get('id'), req.get('force') is True, log)
+            return self.reply(200 if ok else 400, {'ok': ok})
         if a == 'timer':
             do, mins = req.get('do'), req.get('min')
             if do not in ('sleep', 'shutdown') or not isinstance(mins, int) or not 1 <= mins <= 600:
@@ -1050,11 +1150,20 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(200 if ok else 400, {'ok': ok, 'pc': dict(pc_state)})
 
     def do_GET(self):
+        if self.path.startswith('/ui'):
+            return self.panel_get()
         if self.path.startswith('/token'):
             # only over USB (adb reverse arrives from 127.0.0.1) or from the laptop itself
             if not self.local():
                 return self.reply(403, {'error': 'pair with a code or connect the USB cable once'})
             return self.reply(200, {'token': TOKEN})
+        if self.path.startswith('/picture/'):
+            if not secrets.compare_digest(self.headers.get('X-Token', ''), TOKEN):
+                return self.reply(403, {'error': 'bad token'})
+            return self.picture(self.path[9:])
+        if self.path.startswith('/video/'):
+            found = clips.current_file(self.path, TOKEN)
+            return clips.send(self, *found) if found else self.reply(404, {'error': 'no such video'})
         if self.path.startswith('/pair/new'):
             if not self.local():
                 return self.reply(403, {'error': 'only from this PC'})
@@ -1071,7 +1180,17 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header('Content-Type', 'text/plain; charset=utf-8')
         elif self.path.startswith('/stats'):
-            body = json.dumps(build_stats(), ensure_ascii=False).encode('utf-8')
+            stats = build_stats()
+            stats['buttons'] = buttons.public()
+            cmd = panel.phone_seen(self.headers, self.client_address[0])
+            if cmd:
+                stats['cmd'] = cmd
+            clip = clips.phone_seen(self.headers.get('X-Video')) if self.headers.get('X-Video') else None
+            if clip:
+                stats['video'] = clip
+            if self.headers.get('X-Top') == '1':        # the list of programs is open on the phone
+                stats['top'] = busy.public(True, self.headers.get('X-Lang') or 'en')
+            body = json.dumps(stats, ensure_ascii=False).encode('utf-8')
             self.send_response(200)
             self.send_header('Content-Type', 'application/json; charset=utf-8')
         else:
@@ -1105,19 +1224,61 @@ def flags():
     return tuple(os.path.exists(os.path.join(HERE, n)) for n in ('no_wifi', 'pause'))
 
 
+STARTED = time.time()
+tray = None
+restart_lock = threading.Lock()
+
+
+def restart(why):
+    if not restart_lock.acquire(blocking=False):
+        return                              # already on the way out
+    log(why)
+    if tray:
+        tray.remove()
+    kill_leftovers_all()
+    subprocess.Popen([sys.executable, os.path.abspath(__file__)], cwd=HERE, creationflags=NOWIN)
+    os._exit(0)
+
+
+def set_pause(on):
+    """The pause file stops everything but the tray icon; watch_self notices it and restarts the agent."""
+    path = os.path.join(HERE, 'pause')
+    try:
+        if on:
+            open(path, 'w').close()
+        elif os.path.exists(path):
+            os.remove(path)
+    except OSError as e:
+        log('pause: %r' % e)
+
+
+def tray_tip():
+    if flags()[1]:
+        return panel.TITLE + t(': на паузе', ': paused')
+    ph = panel.phone_info()
+    stats = build_stats()
+    cpu, gpu = stats['cpu']['temp'], stats['gpu']['temp']
+    temps = t('\nпроцессор %s, видеокарта %s', '\nCPU %s, GPU %s') % tuple('%d°' % v if v is not None else '—' for v in (cpu, gpu))
+    return panel.TITLE + (t(': телефон на связи, ', ': phone connected, ') + ph['link'] if ph['online'] else t(': телефон не на связи', ': phone not connected')) + temps
+
+
+def tray_items():
+    if flags()[1]:
+        return [(t('Продолжить работу', 'Resume'), lambda: set_pause(False))]
+    return [(t('Открыть', 'Open'), panel.open_window), (t('Поставить на паузу', 'Pause'), lambda: set_pause(True)),
+            (t('Перезапустить', 'Restart'), lambda: threading.Thread(target=restart, args=('restart from the tray',)).start())]
+
+
 def watch_self():
-    """Restart when agent.py is edited or a flag file appears/disappears, so changes apply without admin rights."""
-    path = os.path.abspath(__file__)
-    mtime = os.path.getmtime(path)
+    """Restart when the code is edited or a flag file appears/disappears, so changes apply without admin rights."""
+    files = [os.path.abspath(__file__), os.path.abspath(panel.__file__), os.path.abspath(buttons.__file__), os.path.abspath(clips.__file__), os.path.abspath(busy.__file__), os.path.abspath(lang.__file__)]
+    mtimes = [os.path.getmtime(p) for p in files]
     start_flags = flags()
     while True:
         time.sleep(3)
         try:
-            if os.path.getmtime(path) != mtime or flags() != start_flags:
-                log('agent.py changed, restarting')
-                kill_leftovers_all()
-                subprocess.Popen([sys.executable, path], cwd=HERE, creationflags=NOWIN)
-                os._exit(0)
+            if [os.path.getmtime(p) for p in files] != mtimes or flags() != start_flags:
+                restart('agent.py changed, restarting')
         except OSError:
             pass
 
@@ -1135,6 +1296,12 @@ def main():
     log('agent start, admin=%s, no_wifi=%s, pause=%s' % (is_admin(), no_wifi, pause))
     kill_leftovers()
     threading.Thread(target=watch_self, daemon=True).start()
+    global tray
+    try:
+        panel.make_shortcut(PORT)
+        tray = panel.Tray(os.path.join(HERE, 'panel_off.ico' if pause else 'panel.ico'), tray_tip, tray_items, log)
+    except Exception as e:
+        log('tray: %r' % e)
     if pause:                       # diagnostics: nothing running but this watcher
         while True:
             time.sleep(60)
@@ -1149,6 +1316,7 @@ def main():
     else:
         log('port %d busy, exiting' % PORT)
         return
+    busy.start(log, [ADB])
     loops = [sensors_loop, fps_loop, adb_loop, pc_state_loop, timer_loop, events_loop]
     if not no_wifi:
         ensure_firewall()

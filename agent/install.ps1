@@ -63,7 +63,7 @@ $procs | Where-Object { $agentIds -contains $_.ProcessId -or $agentIds -contains
 # a killed PresentMon leaves its event trace session running
 logman stop PocketRig -ets 2>$null | Out-Null
 New-Item -ItemType Directory -Force $dst, $vendor | Out-Null
-foreach ($f in 'agent.py', 'pc.ps1', 'sensors.ps1', 'events.ps1', 'pair.ps1', 'uninstall.ps1', 'Uninstall PocketRig.cmd', 'Pair phone.cmd') {
+foreach ($f in 'agent.py', 'panel.py', 'panel.html', 'panel.ico', 'panel_off.ico', 'buttons.py', 'clips.py', 'busy.py', 'lang.py', 'apps.ps1', 'pc.ps1', 'sensors.ps1', 'events.ps1', 'pair.ps1', 'uninstall.ps1', 'Uninstall PocketRig.cmd', 'Pair phone.cmd') {
     Copy-Item (Join-Path $src $f) $dst -Force
 }
 Get-ChildItem $dst -File | Unblock-File
@@ -143,6 +143,14 @@ for ($i = 0; $i -lt 20 -and -not $s; $i++) {
 }
 if ($s) {
     Say 'Готово! Агент работает.' 'Done! The agent is running.' Green
+    # the control window: the agent has made its shortcut by now
+    $window = Join-Path $dst 'PocketRig.lnk'
+    if (Test-Path $window) {
+        Copy-Item $window $menu -Force
+        Say 'Открываю окно PocketRig. Потом его можно открыть из меню «Пуск» или значком возле часов.' `
+            'Opening the PocketRig window. Later, open it from the Start menu or from the icon next to the clock.'
+        Start-Process explorer.exe "`"$window`""
+    }
     & (Join-Path $dst 'pair.ps1')
 } else {
     Say "Задача создана, но агент не ответил. Журнал: $dst\agent.log" "The task was created but the agent did not answer. Log: $dst\agent.log" Red
