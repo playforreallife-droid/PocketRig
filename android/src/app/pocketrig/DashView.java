@@ -629,6 +629,14 @@ public class DashView extends View {
             case "phone": drawPhoneTile(c, t); break;
             default: drawFps(c, t);
         }
+        if ("auto".equals(slots[i]) && ("clock".equals(kind) || "weather".equals(kind))) {   // tells smart FPS from the plain clock
+            float pd = pad(t), s = unit * 0.78f, y = t.top + pd + s * 0.8f;
+            p.setShader(null);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(GREEN);
+            c.drawCircle(t.left + pd + s * 0.3f, y - s * 0.33f, s * 0.26f, p);
+            text(c, L.t("FPS  ·  ЖДЁТ ИГРУ", "FPS  ·  WAITING FOR A GAME"), t.left + pd + s * 0.95f, y, s, DIM, labelFace, Paint.Align.LEFT, 0.12f);
+        }
     }
 
     /** Largest size up to max at which the text fits the width. */
